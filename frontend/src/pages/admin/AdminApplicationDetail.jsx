@@ -85,6 +85,7 @@ const AdminApplicationDetail = () => {
 
     const isRejected = app.status === 'REJECTED'
     const isApproved = app.status === 'APPROVED'
+    const hasRejectedDocs = app.documents?.some(d => d.status === 'REJECTED')
     const canReview = app.status === 'SUBMITTED'
     const canAssign = ['SUBMITTED', 'UNDER_REVIEW'].includes(app.status)
     const canSchedule = app.status === 'DOCTOR_ASSIGNED'
@@ -159,8 +160,8 @@ const AdminApplicationDetail = () => {
                         </div>
                     )}
 
-                    {/* Doctor Evaluation */}
-                    {app.doctorEvaluation?.disabilityPercentage && (
+                    {/* Doctor Evaluation — only show for non-rejected */}
+                    {!isRejected && app.doctorEvaluation?.disabilityPercentage && (
                         <div className="card" style={{ background: 'var(--color-green-50)', borderColor: 'var(--color-green-200)' }}>
                             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '12px' }}>
                                 <Stethoscope size={16} color="var(--color-green-700)" />
@@ -278,10 +279,17 @@ const AdminApplicationDetail = () => {
                                 </button>
                             )}
                             {canApprove && (
-                                <button className="btn btn-primary" style={{ width: '100%', justifyContent: 'center', marginBottom: '8px', background: 'var(--color-green-700)' }}
-                                    onClick={handleApprove} disabled={!!actionLoading}>
-                                    {actionLoading === 'Application approved' ? <span className="spinner spinner-sm" /> : <><CheckCircle size={14} /> Approve</>}
-                                </button>
+                                <>
+                                    <button className="btn btn-primary" style={{ width: '100%', justifyContent: 'center', marginBottom: '8px', background: 'var(--color-green-700)', opacity: hasRejectedDocs ? 0.5 : 1 }}
+                                        onClick={handleApprove} disabled={!!actionLoading || hasRejectedDocs}>
+                                        {actionLoading === 'Application approved' ? <span className="spinner spinner-sm" /> : <><CheckCircle size={14} /> Approve</>}
+                                    </button>
+                                    {hasRejectedDocs && (
+                                        <div style={{ fontSize: '11px', color: 'var(--color-rose-600)', marginBottom: '8px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                            <AlertCircle size={12} /> Cannot approve — one or more documents were rejected by the doctor.
+                                        </div>
+                                    )}
+                                </>
                             )}
                             {!['APPROVED', 'REJECTED'].includes(app.status) && (
                                 <button className="btn btn-danger" style={{ width: '100%', justifyContent: 'center' }}

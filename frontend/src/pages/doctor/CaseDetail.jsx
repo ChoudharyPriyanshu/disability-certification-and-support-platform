@@ -129,7 +129,7 @@ const CaseDetail = () => {
                             <p style={{ fontSize: '13.5px', color: 'var(--color-slate-700)', lineHeight: 1.6, margin: 0 }}>{caseData.disabilityDescription}</p>
                         </div>
                     )}
-                    {caseData.assessmentDate && (
+                    {!isRejected && caseData.assessmentDate && (
                         <div className="alert alert-info" style={{ marginTop: '12px' }}>
                             <AlertCircle size={15} style={{ flexShrink: 0 }} />
                             <span>Assessment scheduled for <strong>{new Date(caseData.assessmentDate).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' })}</strong></span>

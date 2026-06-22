@@ -7,7 +7,8 @@ const adminSchema = new mongoose.Schema(
             type: String,
             required: [true, 'Name is required'],
             trim: true,
-            maxlength: 100,
+            minlength: [2, 'Name must be at least 2 characters'],
+            maxlength: [100, 'Name cannot exceed 100 characters'],
         },
         email: {
             type: String,
@@ -20,18 +21,22 @@ const adminSchema = new mongoose.Schema(
         password: {
             type: String,
             required: [true, 'Password is required'],
-            minlength: 6,
+            minlength: [8, 'Password must be at least 8 characters'],
             select: false,
         },
         institution: {
             type: String,
             required: [true, 'Institution is required'],
             trim: true,
+            minlength: [3, 'Institution must be at least 3 characters'],
+            maxlength: [200, 'Institution cannot exceed 200 characters'],
         },
         designation: {
             type: String,
             required: [true, 'Designation is required'],
             trim: true,
+            minlength: [2, 'Designation must be at least 2 characters'],
+            maxlength: [100, 'Designation cannot exceed 100 characters'],
         },
         role: {
             type: String,

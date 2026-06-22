@@ -7,7 +7,8 @@ const userSchema = new mongoose.Schema(
             type: String,
             required: [true, 'Name is required'],
             trim: true,
-            maxlength: 100,
+            minlength: [2, 'Name must be at least 2 characters'],
+            maxlength: [100, 'Name cannot exceed 100 characters'],
         },
         email: {
             type: String,
@@ -20,27 +21,32 @@ const userSchema = new mongoose.Schema(
         password: {
             type: String,
             required: [true, 'Password is required'],
-            minlength: 6,
+            minlength: [8, 'Password must be at least 8 characters'],
             select: false,
         },
         phone: {
             type: String,
             trim: true,
+            unique: true,
+            sparse: true,
+            match: [/^[6-9]\d{9}$/, 'Phone must be 10 digits starting with 6-9'],
         },
         aadhaar: {
             type: String, // AES-256 encrypted
             trim: true,
+            select: false, // Never return by default — sensitive data
         },
         address: {
             type: String,
             trim: true,
+            maxlength: [500, 'Address cannot exceed 500 characters'],
         },
         dateOfBirth: {
             type: Date,
         },
         gender: {
             type: String,
-            enum: ['Male', 'Female', 'Other'],
+            enum: ['Male', 'Female', 'Other', 'Prefer not to say'],
         },
         role: {
             type: String,

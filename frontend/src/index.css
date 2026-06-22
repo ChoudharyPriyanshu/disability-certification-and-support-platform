@@ -296,6 +296,94 @@ select {
   resize: vertical;
 }
 
+/* ─── Required Field Indicator ──────────────────────────────── */
+.required-star {
+  color: var(--color-danger);
+  font-weight: 700;
+  margin-left: 2px;
+}
+
+/* ─── Password Strength Meter ───────────────────────────────── */
+.password-strength-track {
+  height: 4px;
+  background: var(--border-light);
+  border-radius: 2px;
+  overflow: hidden;
+  margin-top: 4px;
+}
+
+.password-strength-bar {
+  height: 100%;
+  border-radius: 2px;
+  transition: width 0.3s ease, background 0.3s ease;
+}
+
+.password-strength-label {
+  font-size: var(--text-caption);
+  font-weight: 600;
+  margin-top: 2px;
+  display: block;
+}
+
+/* ─── Aadhaar Masked Display ────────────────────────────────── */
+.aadhaar-masked {
+  font-family: var(--font-mono);
+  font-size: var(--text-small);
+  color: var(--color-slate-600);
+  letter-spacing: 0.15em;
+  padding: 2px 0;
+}
+
+/* ─── Responsive 2-Column Form Grid ────────────────────────── */
+.form-grid-2col {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+
+@media (max-width: 480px) {
+  .form-grid-2col {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ─── Touch Targets ─────────────────────────────────────────── */
+@media (pointer: coarse) {
+  .form-input,
+  .form-select,
+  .btn {
+    min-height: 44px;
+  }
+}
+
+/* ─── Mobile Auth Adjustments ───────────────────────────────── */
+@media (max-width: 768px) {
+  .mobile-logo {
+    display: flex !important;
+  }
+}
+
+@media (max-width: 375px) {
+  .auth-form-area {
+    padding: 24px 16px;
+  }
+}
+
+@media (max-width: 320px) {
+  .auth-form-area {
+    padding: 20px 12px;
+  }
+
+  .form-label {
+    font-size: 11px;
+  }
+
+  .btn {
+    padding: 10px 14px;
+    font-size: var(--text-small);
+  }
+}
+
 /* ─── Button System ─────────────────────────────────────────────── */
 .btn {
   display: inline-flex;

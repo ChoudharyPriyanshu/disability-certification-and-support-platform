@@ -4,6 +4,7 @@
 const errorHandler = (err, req, res, next) => {
     let statusCode = err.statusCode || 500;
     let message = err.message || 'Internal Server Error';
+    let errors = undefined;
 
     // Mongoose bad ObjectId
     if (err.name === 'CastError') {
@@ -11,19 +12,28 @@ const errorHandler = (err, req, res, next) => {
         message = 'Resource not found — invalid ID format';
     }
 
-    // Mongoose duplicate key
+    // Mongoose duplicate key — return 409 Conflict
     if (err.code === 11000) {
-        statusCode = 400;
+        statusCode = 409;
         const field = Object.keys(err.keyValue)[0];
-        message = `Duplicate value for field: ${field}`;
+        const fieldLabels = {
+            email: 'email address',
+            phone: 'phone number',
+            aadhaar: 'Aadhaar number',
+        };
+        const label = fieldLabels[field] || field;
+        message = `An account with this ${label} already exists`;
+        errors = [{ field, message: `This ${label} is already registered` }];
     }
 
     // Mongoose validation error
     if (err.name === 'ValidationError') {
         statusCode = 400;
-        message = Object.values(err.errors)
-            .map((val) => val.message)
-            .join(', ');
+        errors = Object.entries(err.errors).map(([field, val]) => ({
+            field,
+            message: val.message,
+        }));
+        message = errors.map((e) => e.message).join(', ');
     }
 
     // JWT errors
@@ -37,14 +47,20 @@ const errorHandler = (err, req, res, next) => {
         message = 'Token expired';
     }
 
-    console.error(`[ERROR] ${statusCode} — ${message}`);
+    // Log error (never log sensitive data)
     if (process.env.NODE_ENV === 'development') {
+        console.error(`[ERROR] ${statusCode} — ${message}`);
         console.error(err.stack);
+    } else {
+        // Production: log minimal info, never expose stack
+        console.error(`[ERROR] ${statusCode} — ${message}`);
     }
 
+    // Sanitize response — never expose stack in production
     res.status(statusCode).json({
         success: false,
         message,
+        ...(errors && { errors }),
         ...(process.env.NODE_ENV === 'development' && { stack: err.stack }),
     });
 };

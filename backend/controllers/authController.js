@@ -3,6 +3,7 @@ const Admin = require('../models/Admin');
 const Doctor = require('../models/Doctor');
 const generateToken = require('../utils/generateToken');
 const { encrypt } = require('../utils/encryption');
+const { sanitize } = require('../middleware/validateRegistration');
 
 /**
  * @desc    Register PwD user
@@ -13,31 +14,51 @@ const registerUser = async (req, res, next) => {
     try {
         const { name, email, password, phone, aadhaar, address, dateOfBirth, gender } = req.body;
 
-        // Check if user already exists
-        const existingUser = await User.findOne({ email });
-        if (existingUser) {
-            return res.status(400).json({
+        // Sanitize inputs (defense-in-depth beyond express-validator)
+        const cleanName = sanitize(name?.replace(/\s+/g, ' ').trim());
+        const cleanEmail = sanitize(email?.trim().toLowerCase());
+        const cleanPhone = sanitize(phone?.trim());
+        const cleanAddress = sanitize(address?.trim());
+
+        // Check if email already exists
+        const existingEmail = await User.findOne({ email: cleanEmail });
+        if (existingEmail) {
+            return res.status(409).json({
                 success: false,
                 message: 'An account with this email already exists',
+                errors: [{ field: 'email', message: 'This email is already registered' }],
             });
         }
 
-        // Encrypt Aadhaar if provided
-        const encryptedAadhaar = aadhaar ? encrypt(aadhaar) : undefined;
+        // Check if phone already exists
+        if (cleanPhone) {
+            const existingPhone = await User.findOne({ phone: cleanPhone });
+            if (existingPhone) {
+                return res.status(409).json({
+                    success: false,
+                    message: 'An account with this phone number already exists',
+                    errors: [{ field: 'phone', message: 'This phone number is already registered' }],
+                });
+            }
+        }
+
+        // Encrypt Aadhaar — never store raw
+        const encryptedAadhaar = aadhaar ? encrypt(aadhaar.trim()) : undefined;
 
         const user = await User.create({
-            name,
-            email,
-            password,
-            phone,
+            name: cleanName,
+            email: cleanEmail,
+            password, // Hashed by pre-save hook — never log raw
+            phone: cleanPhone,
             aadhaar: encryptedAadhaar,
-            address,
+            address: cleanAddress,
             dateOfBirth,
             gender,
         });
 
         const token = generateToken(user._id, 'PWD_USER');
 
+        // Response — never expose password or aadhaar
         res.status(201).json({
             success: true,
             data: {
@@ -62,24 +83,33 @@ const registerAdmin = async (req, res, next) => {
     try {
         const { name, email, password, institution, designation } = req.body;
 
-        const existingAdmin = await Admin.findOne({ email });
+        // Sanitize inputs (defense-in-depth beyond express-validator)
+        const cleanName = sanitize(name?.replace(/\s+/g, ' ').trim());
+        const cleanEmail = sanitize(email?.trim().toLowerCase());
+        const cleanInstitution = sanitize(institution?.replace(/\s+/g, ' ').trim());
+        const cleanDesignation = sanitize(designation?.replace(/\s+/g, ' ').trim());
+
+        // Check if email already exists
+        const existingAdmin = await Admin.findOne({ email: cleanEmail });
         if (existingAdmin) {
-            return res.status(400).json({
+            return res.status(409).json({
                 success: false,
                 message: 'An admin account with this email already exists',
+                errors: [{ field: 'email', message: 'This email is already registered' }],
             });
         }
 
         const admin = await Admin.create({
-            name,
-            email,
-            password,
-            institution,
-            designation,
+            name: cleanName,
+            email: cleanEmail,
+            password, // Hashed by pre-save hook — never log raw
+            institution: cleanInstitution,
+            designation: cleanDesignation,
         });
 
         const token = generateToken(admin._id, 'ADMIN');
 
+        // Response — never expose password
         res.status(201).json({
             success: true,
             data: {
@@ -108,7 +138,7 @@ const registerDoctor = async (req, res, next) => {
 
         const existingDoctor = await Doctor.findOne({ email });
         if (existingDoctor) {
-            return res.status(400).json({
+            return res.status(409).json({
                 success: false,
                 message: 'A doctor account with this email already exists',
             });
