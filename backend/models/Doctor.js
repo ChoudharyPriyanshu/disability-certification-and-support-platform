@@ -48,6 +48,14 @@ const doctorSchema = new mongoose.Schema(
             default: 'DOCTOR',
             immutable: true,
         },
+        mustChangePassword: {
+            type: Boolean,
+            default: true,
+        },
+        isActive: {
+            type: Boolean,
+            default: true,
+        },
     },
     {
         timestamps: true,

@@ -6,6 +6,7 @@ import ProtectedRoute from './components/ProtectedRoute'
 // Auth pages
 import Login from './pages/auth/Login'
 import Register from './pages/auth/Register'
+import ChangePassword from './pages/auth/ChangePassword'
 
 // PwD user pages
 import UserDashboard from './pages/user/UserDashboard'
@@ -126,9 +127,12 @@ const App = () => {
             <ProtectedRoute roles={['DOCTOR']}><CaseDetail /></ProtectedRoute>
           } />
 
-          {/* Profile - For all roles */}
+          {/* Profile & Password Management - For all authenticated roles */}
           <Route path="/profile" element={
             <ProtectedRoute roles={['PWD_USER', 'ADMIN', 'DOCTOR']}><Profile /></ProtectedRoute>
+          } />
+          <Route path="/change-password" element={
+            <ProtectedRoute roles={['PWD_USER', 'ADMIN', 'DOCTOR']}><ChangePassword /></ProtectedRoute>
           } />
 
           {/* Fallback */}

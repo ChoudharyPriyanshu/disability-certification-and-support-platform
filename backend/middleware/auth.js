@@ -46,8 +46,32 @@ const protect = async (req, res, next) => {
             });
         }
 
+        if (user.isActive === false) {
+            return res.status(401).json({
+                success: false,
+                message: 'Account is inactive. Please contact system administrator.',
+            });
+        }
+
         req.user = user;
         req.user.role = decoded.role;
+
+        // Force password change lock — block all endpoints except password change & profile endpoints
+        const allowedPasswordChangePaths = ['/api/auth/change-password', '/api/auth/profile'];
+        const currentPath = (req.originalUrl || req.url || '').split('?')[0];
+
+        if (
+            req.user.role === 'DOCTOR' &&
+            req.user.mustChangePassword &&
+            !allowedPasswordChangePaths.includes(currentPath)
+        ) {
+            return res.status(403).json({
+                success: false,
+                mustChangePassword: true,
+                message: 'Password change required before accessing platform features.',
+            });
+        }
+
         next();
     } catch (error) {
         return res.status(401).json({

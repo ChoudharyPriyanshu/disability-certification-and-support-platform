@@ -1,9 +1,22 @@
+const crypto = require('crypto');
 const User = require('../models/User');
 const Admin = require('../models/Admin');
 const Doctor = require('../models/Doctor');
 const generateToken = require('../utils/generateToken');
 const { encrypt } = require('../utils/encryption');
 const { sanitize } = require('../middleware/validateRegistration');
+const { sendDoctorOnboardingEmail } = require('../services/emailService');
+
+const generateTempPassword = () => {
+    const chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%^&*';
+    let pwd = 'Doc#';
+    const randomBytes = crypto.randomBytes(6);
+    for (let i = 0; i < randomBytes.length; i++) {
+        pwd += chars[randomBytes[i] % chars.length];
+    }
+    pwd += '9A!z';
+    return pwd;
+};
 
 /**
  * @desc    Register PwD user
@@ -128,38 +141,68 @@ const registerAdmin = async (req, res, next) => {
 };
 
 /**
- * @desc    Register doctor (admin-only)
+ * @desc    Register doctor (admin-only) with secure temporary password & onboarding email
  * @route   POST /api/auth/doctor/register
  * @access  Private (Admin)
  */
 const registerDoctor = async (req, res, next) => {
     try {
-        const { name, email, password, specialization, licenseNumber, hospital } = req.body;
+        const { name, email, specialization, licenseNumber, hospital } = req.body;
 
-        const existingDoctor = await Doctor.findOne({ email });
+        const cleanName = sanitize(name?.replace(/\s+/g, ' ').trim());
+        const cleanEmail = sanitize(email?.trim().toLowerCase());
+        const cleanSpecialization = sanitize(specialization?.trim());
+        const cleanLicense = sanitize(licenseNumber?.trim());
+        const cleanHospital = sanitize(hospital?.trim());
+
+        const existingDoctor = await Doctor.findOne({ email: cleanEmail });
         if (existingDoctor) {
             return res.status(409).json({
                 success: false,
                 message: 'A doctor account with this email already exists',
+                errors: [{ field: 'email', message: 'This email is already registered' }],
             });
         }
 
-        // Encrypt license number
-        const encryptedLicense = licenseNumber ? encrypt(licenseNumber) : undefined;
+        // Generate secure temporary password
+        const tempPassword = generateTempPassword();
 
+        // Encrypt license number
+        const encryptedLicense = cleanLicense ? encrypt(cleanLicense) : undefined;
+
+        // Create Doctor record with mustChangePassword = true
         const doctor = await Doctor.create({
-            name,
-            email,
-            password,
-            specialization,
+            name: cleanName,
+            email: cleanEmail,
+            password: tempPassword,
+            specialization: cleanSpecialization,
             licenseNumber: encryptedLicense,
-            hospital,
+            hospital: cleanHospital,
+            mustChangePassword: true,
+            isActive: true,
         });
 
-        const token = generateToken(doctor._id, 'DOCTOR');
+        // Email delivery — rollback if email dispatch fails to prevent inconsistent state
+        const loginUrl = `${process.env.FRONTEND_URL || 'http://localhost:5173'}/login`;
+        try {
+            await sendDoctorOnboardingEmail({
+                email: cleanEmail,
+                name: cleanName,
+                tempPassword,
+                loginUrl,
+            });
+        } catch (emailErr) {
+            await Doctor.findByIdAndDelete(doctor._id);
+            return res.status(500).json({
+                success: false,
+                message: 'Failed to send doctor onboarding email. Doctor account was not created.',
+            });
+        }
 
+        // Secure response — never expose password in JSON response
         res.status(201).json({
             success: true,
+            message: `Doctor Dr. ${doctor.name} registered successfully. Login credentials sent to ${doctor.email}.`,
             data: {
                 _id: doctor._id,
                 name: doctor.name,
@@ -167,7 +210,7 @@ const registerDoctor = async (req, res, next) => {
                 role: 'DOCTOR',
                 specialization: doctor.specialization,
                 hospital: doctor.hospital,
-                token,
+                mustChangePassword: doctor.mustChangePassword,
             },
         });
     } catch (error) {
@@ -216,6 +259,13 @@ const loginUser = async (req, res, next) => {
             });
         }
 
+        if (user.isActive === false) {
+            return res.status(401).json({
+                success: false,
+                message: 'Your account is inactive. Please contact system administrator.',
+            });
+        }
+
         const isMatch = await user.matchPassword(password);
         if (!isMatch) {
             return res.status(401).json({
@@ -233,6 +283,7 @@ const loginUser = async (req, res, next) => {
                 name: user.name,
                 email: user.email,
                 role: userRole,
+                mustChangePassword: !!user.mustChangePassword,
                 ...(userRole === 'ADMIN' && {
                     institution: user.institution,
                     designation: user.designation,
@@ -339,6 +390,90 @@ const deleteDoctor = async (req, res, next) => {
     }
 };
 
+/**
+ * @desc    Change password (authenticated users / temporary password transition)
+ * @route   PUT /api/auth/change-password
+ * @access  Private
+ */
+const changePassword = async (req, res, next) => {
+    try {
+        const { currentPassword, newPassword, confirmPassword } = req.body;
+
+        if (!currentPassword || !newPassword || !confirmPassword) {
+            return res.status(400).json({
+                success: false,
+                message: 'Please provide current password, new password, and confirm password',
+            });
+        }
+
+        if (newPassword !== confirmPassword) {
+            return res.status(400).json({
+                success: false,
+                message: 'New password and confirm password do not match',
+            });
+        }
+
+        let Model;
+        switch (req.user.role) {
+            case 'ADMIN':
+                Model = Admin;
+                break;
+            case 'DOCTOR':
+                Model = Doctor;
+                break;
+            default:
+                Model = User;
+        }
+
+        const user = await Model.findById(req.user._id).select('+password');
+        if (!user) {
+            return res.status(404).json({
+                success: false,
+                message: 'User account not found',
+            });
+        }
+
+        // Verify current password
+        const isMatch = await user.matchPassword(currentPassword);
+        if (!isMatch) {
+            return res.status(400).json({
+                success: false,
+                message: 'Current password is incorrect',
+            });
+        }
+
+        // Prevent reusing temporary or current password
+        if (currentPassword === newPassword) {
+            return res.status(400).json({
+                success: false,
+                message: 'New password cannot be the same as your current/temporary password',
+            });
+        }
+
+        // Update password and clear mustChangePassword flag
+        user.password = newPassword;
+        user.mustChangePassword = false;
+        await user.save();
+
+        const freshToken = generateToken(user._id, req.user.role);
+
+        res.json({
+            success: true,
+            message: 'Password changed successfully',
+            data: {
+                _id: user._id,
+                name: user.name,
+                email: user.email,
+                role: req.user.role,
+                mustChangePassword: false,
+                token: freshToken,
+            },
+        });
+    } catch (error) {
+        next(error);
+    }
+};
+
 module.exports = {
     registerUser,
     registerAdmin,
@@ -348,4 +483,5 @@ module.exports = {
     updateProfile,
     getDoctors,
     deleteDoctor,
+    changePassword,
 };

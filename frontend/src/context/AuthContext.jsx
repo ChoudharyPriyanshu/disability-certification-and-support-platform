@@ -16,6 +16,12 @@ export const AuthProvider = ({ children }) => {
         setUser(userData)
     }
 
+    const updateUser = (userData) => {
+        const merged = { ...user, ...userData }
+        localStorage.setItem('user', JSON.stringify(merged))
+        setUser(merged)
+    }
+
     const logout = () => {
         localStorage.removeItem('user')
         setUser(null)
@@ -25,7 +31,7 @@ export const AuthProvider = ({ children }) => {
     const role = user?.role || null
 
     return (
-        <AuthContext.Provider value={{ user, login, logout, isAuthenticated, role }}>
+        <AuthContext.Provider value={{ user, login, logout, updateUser, isAuthenticated, role }}>
             {children}
         </AuthContext.Provider>
     )

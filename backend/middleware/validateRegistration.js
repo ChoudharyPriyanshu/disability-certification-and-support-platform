@@ -248,6 +248,74 @@ const loginValidationRules = [
         .isIn(['PWD_USER', 'DOCTOR', 'ADMIN']).withMessage('Invalid role specified'),
 ];
 
+// ─── Doctor Registration Validation Rules (Admin Onboarding) ───
+const doctorRegistrationValidationRules = [
+    body('name')
+        .trim()
+        .notEmpty().withMessage('Full name is required')
+        .isLength({ min: 2, max: 100 }).withMessage('Name must be between 2 and 100 characters')
+        .customSanitizer((value) => sanitize(value.replace(/\s+/g, ' ').trim())),
+
+    body('email')
+        .trim()
+        .notEmpty().withMessage('Email is required')
+        .isEmail().withMessage('Please provide a valid email address')
+        .normalizeEmail({ gmail_remove_dots: false })
+        .customSanitizer((value) => sanitize(value.toLowerCase())),
+
+    body('specialization')
+        .trim()
+        .notEmpty().withMessage('Specialization is required')
+        .customSanitizer((value) => sanitize(value.trim())),
+
+    body('licenseNumber')
+        .trim()
+        .notEmpty().withMessage('Medical License Number is required')
+        .customSanitizer((value) => sanitize(value.trim())),
+
+    body('hospital')
+        .trim()
+        .notEmpty().withMessage('Hospital/Institute name is required')
+        .customSanitizer((value) => sanitize(value.trim())),
+];
+
+// ─── Change Password Validation Rules ──────────────────────────
+const changePasswordValidationRules = [
+    body('currentPassword')
+        .notEmpty().withMessage('Current password is required'),
+
+    body('newPassword')
+        .notEmpty().withMessage('New password is required')
+        .isLength({ min: 8 }).withMessage('Password must be at least 8 characters')
+        .custom((value) => {
+            if (/^\s+$/.test(value)) {
+                throw new Error('Password cannot be whitespace only');
+            }
+            if (!/[A-Z]/.test(value)) {
+                throw new Error('Password must contain at least one uppercase letter');
+            }
+            if (!/[a-z]/.test(value)) {
+                throw new Error('Password must contain at least one lowercase letter');
+            }
+            if (!/\d/.test(value)) {
+                throw new Error('Password must contain at least one number');
+            }
+            if (!/[!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?`~]/.test(value)) {
+                throw new Error('Password must contain at least one special character');
+            }
+            return true;
+        }),
+
+    body('confirmPassword')
+        .notEmpty().withMessage('Please confirm your new password')
+        .custom((value, { req }) => {
+            if (value !== req.body.newPassword) {
+                throw new Error('Confirm password does not match new password');
+            }
+            return true;
+        }),
+];
+
 // ─── Validation Result Handler ─────────────────────────────────
 const handleValidationErrors = (req, res, next) => {
     const errors = validationResult(req);
@@ -277,7 +345,9 @@ const handleValidationErrors = (req, res, next) => {
 module.exports = {
     registrationValidationRules,
     adminRegistrationValidationRules,
+    doctorRegistrationValidationRules,
     loginValidationRules,
+    changePasswordValidationRules,
     handleValidationErrors,
     isValidAadhaarChecksum,
     sanitize,

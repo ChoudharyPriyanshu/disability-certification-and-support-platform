@@ -10,12 +10,15 @@ const {
     updateProfile,
     getDoctors,
     deleteDoctor,
+    changePassword,
 } = require('../controllers/authController');
 const { protect, authorize } = require('../middleware/auth');
 const {
     registrationValidationRules,
     adminRegistrationValidationRules,
+    doctorRegistrationValidationRules,
     loginValidationRules,
+    changePasswordValidationRules,
     handleValidationErrors,
 } = require('../middleware/validateRegistration');
 
@@ -51,7 +54,8 @@ router.post('/admin/register', registerLimiter, adminRegistrationValidationRules
 // Protected routes
 router.get('/profile', protect, getProfile);
 router.put('/profile', protect, updateProfile);
-router.post('/doctor/register', protect, authorize('ADMIN'), registerDoctor);
+router.put('/change-password', protect, changePasswordValidationRules, handleValidationErrors, changePassword);
+router.post('/doctor/register', protect, authorize('ADMIN'), doctorRegistrationValidationRules, handleValidationErrors, registerDoctor);
 router.get('/doctors', protect, authorize('ADMIN'), getDoctors);
 router.delete('/doctors/:id', protect, authorize('ADMIN'), deleteDoctor);
 
