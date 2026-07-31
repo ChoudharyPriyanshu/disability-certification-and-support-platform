@@ -59,7 +59,8 @@ const App = () => {
 
           {/* Public */}
           <Route path="/verify" element={<VerifyCertificate />} />
-          <Route path="/verify/:hash" element={<VerifyCertificate />} />
+          <Route path="/verify/:certificateNumber" element={<VerifyCertificate />} />
+          <Route path="/verify/hash/:hash" element={<VerifyCertificate />} />
           <Route path="/register/authority" element={<AdminRegister />} />
 
           {/* PwD User */}

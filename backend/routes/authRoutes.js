@@ -15,6 +15,7 @@ const { protect, authorize } = require('../middleware/auth');
 const {
     registrationValidationRules,
     adminRegistrationValidationRules,
+    loginValidationRules,
     handleValidationErrors,
 } = require('../middleware/validateRegistration');
 
@@ -44,7 +45,7 @@ const loginLimiter = rateLimit({
 
 // Public routes
 router.post('/register', registerLimiter, registrationValidationRules, handleValidationErrors, registerUser);
-router.post('/login', loginLimiter, loginUser);
+router.post('/login', loginLimiter, loginValidationRules, handleValidationErrors, loginUser);
 router.post('/admin/register', registerLimiter, adminRegistrationValidationRules, handleValidationErrors, registerAdmin);
 
 // Protected routes

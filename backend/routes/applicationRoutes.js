@@ -11,6 +11,7 @@ const {
     scheduleAssessment,
     approveApplication,
     rejectApplication,
+    getApplicationHistory,
 } = require('../controllers/applicationController');
 const { protect, authorize } = require('../middleware/auth');
 const upload = require('../middleware/upload');
@@ -19,8 +20,9 @@ const upload = require('../middleware/upload');
 router.post('/', protect, authorize('PWD_USER'), upload.array('documents', 5), submitApplication);
 router.get('/my', protect, authorize('PWD_USER'), getMyApplications);
 
-// Shared route (all authenticated users)
+// Shared routes (authenticated users with role checks)
 router.get('/:id', protect, getApplication);
+router.get('/:id/history', protect, getApplicationHistory);
 
 // Document upload
 router.post('/:id/documents', protect, authorize('PWD_USER'), upload.array('documents', 5), uploadDocuments);

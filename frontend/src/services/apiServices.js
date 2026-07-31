@@ -14,6 +14,7 @@ export const applicationService = {
     }),
     getMyApplications: () => api.get('/applications/my'),
     getById: (id) => api.get(`/applications/${id}`),
+    getHistory: (id) => api.get(`/applications/${id}/history`),
     uploadDocuments: (id, data) => api.post(`/applications/${id}/documents`, data, {
         headers: { 'Content-Type': 'multipart/form-data' },
     }),

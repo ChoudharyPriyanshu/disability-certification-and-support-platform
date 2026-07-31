@@ -39,7 +39,7 @@ const getCaseDetail = async (req, res, next) => {
         }
 
         // Ensure doctor is assigned to this case
-        if (application.assignedDoctor.toString() !== req.user._id.toString()) {
+        if (!application.assignedDoctor || application.assignedDoctor.toString() !== req.user._id.toString()) {
             return res.status(403).json({
                 success: false,
                 message: 'Not authorized to view this case',
@@ -74,7 +74,7 @@ const submitEvaluation = async (req, res, next) => {
         }
 
         // Ensure doctor is assigned to this case
-        if (application.assignedDoctor.toString() !== req.user._id.toString()) {
+        if (!application.assignedDoctor || application.assignedDoctor.toString() !== req.user._id.toString()) {
             return res.status(403).json({
                 success: false,
                 message: 'Not authorized to evaluate this case',
@@ -126,6 +126,7 @@ const submitEvaluation = async (req, res, next) => {
 
         application.status = 'ASSESSMENT_COMPLETED';
         application._statusChangedBy = req.user._id;
+        application._statusChangedByRole = req.user.role;
         application._statusRemarks = `Evaluation submitted: ${disabilityPercentage}% ${disabilityType || application.disabilityType}`;
         await application.save();
 
@@ -166,7 +167,7 @@ const verifyDocument = async (req, res, next) => {
         }
 
         // Ensure doctor is assigned to this case
-        if (application.assignedDoctor.toString() !== req.user._id.toString()) {
+        if (!application.assignedDoctor || application.assignedDoctor.toString() !== req.user._id.toString()) {
             return res.status(403).json({
                 success: false,
                 message: 'Not authorized for this case',

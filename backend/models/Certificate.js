@@ -49,6 +49,16 @@ const certificateSchema = new mongoose.Schema(
             type: String,
             unique: true,
         },
+        verificationHash: {
+            type: String,
+            unique: true,
+            sparse: true,
+        },
+        status: {
+            type: String,
+            enum: ['active', 'revoked'],
+            default: 'active',
+        },
         blockchainTxHash: {
             type: String,
             default: null,

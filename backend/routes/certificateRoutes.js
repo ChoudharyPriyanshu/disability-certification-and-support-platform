@@ -9,8 +9,9 @@ const {
 } = require('../controllers/certificateController');
 const { protect, authorize } = require('../middleware/auth');
 
-// Public verification route
-router.get('/verify/:hash', verifyCertificate);
+// Public verification routes (supports certificate number or hash)
+router.get('/verify/:certificateNumber', verifyCertificate);
+router.get('/verify/hash/:hash', verifyCertificate);
 
 // PwD user routes
 router.get('/my', protect, authorize('PWD_USER'), getMyCertificates);

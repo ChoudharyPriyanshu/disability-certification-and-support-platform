@@ -229,6 +229,25 @@ const adminRegistrationValidationRules = [
         .customSanitizer((value) => sanitize(value.replace(/\s+/g, ' ').trim())),
 ];
 
+// ─── Login Validation Rules ────────────────────────────────────
+const loginValidationRules = [
+    body('email')
+        .trim()
+        .notEmpty().withMessage('Email is required')
+        .isEmail().withMessage('Please provide a valid email address')
+        .normalizeEmail({ gmail_remove_dots: false })
+        .customSanitizer((value) => sanitize(value.toLowerCase())),
+
+    body('password')
+        .notEmpty().withMessage('Password is required')
+        .isLength({ min: 6 }).withMessage('Password must be at least 6 characters'),
+
+    body('role')
+        .optional()
+        .trim()
+        .isIn(['PWD_USER', 'DOCTOR', 'ADMIN']).withMessage('Invalid role specified'),
+];
+
 // ─── Validation Result Handler ─────────────────────────────────
 const handleValidationErrors = (req, res, next) => {
     const errors = validationResult(req);
@@ -258,6 +277,7 @@ const handleValidationErrors = (req, res, next) => {
 module.exports = {
     registrationValidationRules,
     adminRegistrationValidationRules,
+    loginValidationRules,
     handleValidationErrors,
     isValidAadhaarChecksum,
     sanitize,

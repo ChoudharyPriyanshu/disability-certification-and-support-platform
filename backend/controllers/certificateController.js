@@ -4,6 +4,18 @@ const User = require('../models/User');
 const generateHash = require('../utils/generateHash');
 const generateCertificatePDF = require('../utils/generateCertificate');
 
+const maskName = (name) => {
+    if (!name || typeof name !== 'string') return 'N/A';
+    return name
+        .trim()
+        .split(/\s+/)
+        .map((part) => {
+            if (part.length <= 2) return part[0] + '*';
+            return part[0] + '*'.repeat(part.length - 2) + part[part.length - 1];
+        })
+        .join(' ');
+};
+
 /**
  * @desc    Generate certificate for approved application
  * @route   POST /api/certificates/generate/:applicationId
@@ -45,6 +57,7 @@ const generateCertificate = async (req, res, next) => {
         // Prepare certificate data
         const certificateData = {
             certificateNumber,
+            applicantId: application.applicant._id || application.applicant,
             applicantName: application.applicantName || application.applicant.name,
             dateOfBirth: application.dateOfBirth || application.applicant.dateOfBirth,
             gender: application.gender || application.applicant.gender,
@@ -57,9 +70,9 @@ const generateCertificate = async (req, res, next) => {
             validUntil: null, // Lifetime validity
         };
 
-        // Generate hash
-        const certificateHash = generateHash(certificateData);
-        certificateData.certificateHash = certificateHash;
+        // Generate deterministic verification hash
+        const verificationHash = generateHash(certificateData);
+        certificateData.certificateHash = verificationHash;
 
         // Generate PDF
         const pdfResult = await generateCertificatePDF(certificateData);
@@ -76,7 +89,9 @@ const generateCertificate = async (req, res, next) => {
             validUntil: certificateData.validUntil,
             qrCodeData: pdfResult.qrCodeData,
             pdfUrl: pdfResult.pdfUrl,
-            certificateHash,
+            certificateHash: verificationHash,
+            verificationHash: verificationHash,
+            status: 'active',
             isVerified: true,
         });
 
@@ -149,15 +164,21 @@ const downloadCertificate = async (req, res, next) => {
 };
 
 /**
- * @desc    Verify certificate by hash (public)
- * @route   GET /api/certificates/verify/:hash
+ * @desc    Verify certificate by certificateNumber or hash (public)
+ * @route   GET /api/certificates/verify/:certificateNumber
  * @access  Public
  */
 const verifyCertificate = async (req, res, next) => {
     try {
-        const { hash } = req.params;
+        const identifier = req.params.certificateNumber || req.params.hash;
 
-        const certificate = await Certificate.findOne({ certificateHash: hash })
+        const certificate = await Certificate.findOne({
+            $or: [
+                { certificateNumber: identifier },
+                { verificationHash: identifier },
+                { certificateHash: identifier },
+            ],
+        })
             .populate('user', 'name')
             .populate('issuedBy', 'name institution designation');
 
@@ -169,16 +190,22 @@ const verifyCertificate = async (req, res, next) => {
             });
         }
 
+        const rawName = certificate.user?.name || 'Applicant';
+        const maskedApplicantName = maskName(rawName);
+
         res.json({
             success: true,
             verified: true,
             message: 'Certificate verified successfully',
             data: {
                 certificateNumber: certificate.certificateNumber,
-                holderName: certificate.user?.name,
+                issuedDate: certificate.issuedDate,
+                status: certificate.status || 'active',
+                maskedApplicantName,
+                holderName: maskedApplicantName,
                 disabilityType: certificate.disabilityType,
                 disabilityPercentage: certificate.disabilityPercentage,
-                issuedDate: certificate.issuedDate,
+                verificationHash: certificate.verificationHash || certificate.certificateHash,
                 validUntil: certificate.validUntil,
                 issuedBy: certificate.issuedBy?.name,
                 institution: certificate.issuedBy?.institution,

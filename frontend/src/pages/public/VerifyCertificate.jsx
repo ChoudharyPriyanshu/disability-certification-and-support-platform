@@ -1,30 +1,46 @@
-import { useState } from 'react'
+import { useState, useEffect, useCallback } from 'react'
+import { useParams } from 'react'
 import { certificateService } from '../../services/apiServices'
 import { Search, CheckCircle, XCircle, Shield, Hash } from 'lucide-react'
 import { motion, AnimatePresence } from 'framer-motion'
 
 const VerifyCertificate = () => {
-    const [hash, setHash] = useState('')
+    const { certificateNumber, hash: urlHash } = useParams()
+    const initialQuery = certificateNumber || urlHash || ''
+
+    const [hash, setHash] = useState(initialQuery)
     const [result, setResult] = useState(null)
     const [loading, setLoading] = useState(false)
     const [searched, setSearched] = useState(false)
 
-    const handleVerify = async (e) => {
-        e.preventDefault()
-        if (!hash.trim()) return
+    const runVerification = useCallback(async (queryParam) => {
+        const query = queryParam || hash.trim()
+        if (!query) return
         setLoading(true)
         setResult(null)
         setSearched(false)
         try {
-            const { data } = await certificateService.verify(hash.trim())
+            const { data } = await certificateService.verify(query)
             setResult(data)
             setSearched(true)
         } catch (err) {
-            setResult({ verified: false, message: 'Verification failed. Please try again.' })
+            setResult({ verified: false, message: 'Verification failed. Certificate not found.' })
             setSearched(true)
         } finally {
             setLoading(false)
         }
+    }, [hash])
+
+    useEffect(() => {
+        if (initialQuery) {
+            setHash(initialQuery)
+            runVerification(initialQuery)
+        }
+    }, [initialQuery, runVerification])
+
+    const handleVerify = (e) => {
+        e.preventDefault()
+        runVerification()
     }
 
     return (

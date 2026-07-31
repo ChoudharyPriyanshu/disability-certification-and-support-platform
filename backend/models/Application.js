@@ -115,10 +115,22 @@ const applicationSchema = new mongoose.Schema(
         // Status history for timeline tracking
         statusHistory: [
             {
-                status: String,
+                status: { type: String, required: true },
+                changedBy: {
+                    type: mongoose.Schema.Types.ObjectId,
+                    refPath: 'statusHistory.changedByModel',
+                },
+                changedByRole: {
+                    type: String,
+                    enum: ['PWD_USER', 'DOCTOR', 'ADMIN', 'SYSTEM'],
+                },
+                changedByModel: {
+                    type: String,
+                    enum: ['User', 'Doctor', 'Admin'],
+                },
+                remarks: { type: String, default: '' },
+                timestamp: { type: Date, default: Date.now },
                 changedAt: { type: Date, default: Date.now },
-                changedBy: mongoose.Schema.Types.ObjectId,
-                remarks: String,
             },
         ],
     },
@@ -130,11 +142,19 @@ const applicationSchema = new mongoose.Schema(
 // Add status change to history on save (Mongoose 9 async style — no next())
 applicationSchema.pre('save', async function () {
     if (this.isModified('status')) {
+        let changedByModel = 'User';
+        if (this._statusChangedByRole === 'ADMIN') changedByModel = 'Admin';
+        else if (this._statusChangedByRole === 'DOCTOR') changedByModel = 'Doctor';
+        else if (this._statusChangedByRole === 'PWD_USER') changedByModel = 'User';
+
         this.statusHistory.push({
             status: this.status,
-            changedAt: new Date(),
             changedBy: this._statusChangedBy || null,
+            changedByRole: this._statusChangedByRole || 'PWD_USER',
+            changedByModel: changedByModel,
             remarks: this._statusRemarks || '',
+            timestamp: new Date(),
+            changedAt: new Date(),
         });
     }
 });

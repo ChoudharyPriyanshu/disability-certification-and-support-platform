@@ -34,7 +34,10 @@ const submitApplication = async (req, res, next) => {
                 {
                     status: 'SUBMITTED',
                     changedAt: new Date(),
+                    timestamp: new Date(),
                     changedBy: req.user._id,
+                    changedByRole: 'PWD_USER',
+                    changedByModel: 'User',
                     remarks: 'Application submitted',
                 },
             ],
@@ -100,10 +103,20 @@ const getApplication = async (req, res, next) => {
             });
         }
 
-        // Ensure PwD users can only view their own applications
+        // Access control: PwD users only see own applications, Doctors only see assigned applications
         if (
             req.user.role === 'PWD_USER' &&
             application.applicant._id.toString() !== req.user._id.toString()
+        ) {
+            return res.status(403).json({
+                success: false,
+                message: 'Not authorized to view this application',
+            });
+        }
+
+        if (
+            req.user.role === 'DOCTOR' &&
+            (!application.assignedDoctor || application.assignedDoctor._id.toString() !== req.user._id.toString())
         ) {
             return res.status(403).json({
                 success: false,
@@ -231,6 +244,7 @@ const reviewApplication = async (req, res, next) => {
         application.status = 'UNDER_REVIEW';
         application.reviewedBy = req.user._id;
         application._statusChangedBy = req.user._id;
+        application._statusChangedByRole = req.user.role;
         application._statusRemarks = req.body.remarks || 'Application is under review';
         await application.save();
 
@@ -279,6 +293,7 @@ const assignDoctor = async (req, res, next) => {
         application.status = 'DOCTOR_ASSIGNED';
         application.reviewedBy = req.user._id;
         application._statusChangedBy = req.user._id;
+        application._statusChangedByRole = req.user.role;
         application._statusRemarks = `Doctor ${doctor.name} assigned`;
         await application.save();
 
@@ -324,6 +339,7 @@ const scheduleAssessment = async (req, res, next) => {
         application.assessmentDate = assessmentDate;
         application.status = 'ASSESSMENT_SCHEDULED';
         application._statusChangedBy = req.user._id;
+        application._statusChangedByRole = req.user.role;
         application._statusRemarks = `Assessment scheduled for ${new Date(assessmentDate).toLocaleDateString('en-IN')}`;
         await application.save();
 
@@ -369,6 +385,7 @@ const approveApplication = async (req, res, next) => {
         application.adminRemarks = req.body.remarks || 'Application approved';
         application.reviewedBy = req.user._id;
         application._statusChangedBy = req.user._id;
+        application._statusChangedByRole = req.user.role;
         application._statusRemarks = req.body.remarks || 'Application approved by admin';
         await application.save();
 
@@ -407,12 +424,56 @@ const rejectApplication = async (req, res, next) => {
         application.adminRemarks = req.body.remarks || 'Application rejected';
         application.reviewedBy = req.user._id;
         application._statusChangedBy = req.user._id;
+        application._statusChangedByRole = req.user.role;
         application._statusRemarks = req.body.remarks || 'Application rejected';
         await application.save();
 
         res.json({
             success: true,
             data: application,
+        });
+    } catch (error) {
+        next(error);
+    }
+};
+
+/**
+ * @desc    Get application status history audit trail
+ * @route   GET /api/applications/:id/history
+ * @access  Private (Applicant, Assigned Doctor, Admin)
+ */
+const getApplicationHistory = async (req, res, next) => {
+    try {
+        const application = await Application.findById(req.params.id)
+            .select('applicant assignedDoctor status statusHistory')
+            .populate({
+                path: 'statusHistory.changedBy',
+                select: 'name email institution specialization hospital designation',
+            });
+
+        if (!application) {
+            return res.status(404).json({
+                success: false,
+                message: 'Application not found',
+            });
+        }
+
+        // Access check
+        const isApplicant = req.user.role === 'PWD_USER' && application.applicant.toString() === req.user._id.toString();
+        const isAssignedDoctor = req.user.role === 'DOCTOR' && application.assignedDoctor && application.assignedDoctor.toString() === req.user._id.toString();
+        const isAdmin = req.user.role === 'ADMIN';
+
+        if (!isApplicant && !isAssignedDoctor && !isAdmin) {
+            return res.status(403).json({
+                success: false,
+                message: 'Not authorized to view status history for this application',
+            });
+        }
+
+        res.json({
+            success: true,
+            count: application.statusHistory ? application.statusHistory.length : 0,
+            data: application.statusHistory || [],
         });
     } catch (error) {
         next(error);
@@ -430,4 +491,5 @@ module.exports = {
     scheduleAssessment,
     approveApplication,
     rejectApplication,
+    getApplicationHistory,
 };
