@@ -397,10 +397,10 @@ const approveApplication = async (req, res, next) => {
             });
         }
 
-        if (application.status !== 'ASSESSMENT_COMPLETED') {
+        if (!['DOCTOR_APPROVED', 'ASSESSMENT_COMPLETED'].includes(application.status)) {
             return res.status(400).json({
                 success: false,
-                message: `Cannot approve — current status: ${application.status}. Assessment must be completed first.`,
+                message: `Cannot approve — current status: ${application.status}. Doctor evaluation must be submitted and approved first.`,
             });
         }
 
@@ -421,6 +421,45 @@ const approveApplication = async (req, res, next) => {
 
         res.json({
             success: true,
+            data: application,
+        });
+    } catch (error) {
+        next(error);
+    }
+};
+
+/**
+ * @desc    Add admin remarks to application
+ * @route   PUT /api/applications/:id/remarks
+ * @access  Private (Admin)
+ */
+const addRemarks = async (req, res, next) => {
+    try {
+        const { remarks } = req.body;
+        if (!remarks || !remarks.trim()) {
+            return res.status(400).json({
+                success: false,
+                message: 'Remarks content is required',
+            });
+        }
+
+        const application = await Application.findById(req.params.id);
+        if (!application) {
+            return res.status(404).json({
+                success: false,
+                message: 'Application not found',
+            });
+        }
+
+        application.adminRemarks = remarks.trim();
+        application._statusChangedBy = req.user._id;
+        application._statusChangedByRole = req.user.role;
+        application._statusRemarks = `Admin remark added: ${remarks.trim()}`;
+        await application.save();
+
+        res.json({
+            success: true,
+            message: 'Remarks added successfully',
             data: application,
         });
     } catch (error) {
@@ -721,6 +760,7 @@ module.exports = {
     scheduleAssessment,
     approveApplication,
     rejectApplication,
+    addRemarks,
     acceptDoctorRejection,
     overrideAndReassign,
     getApplicationHistory,

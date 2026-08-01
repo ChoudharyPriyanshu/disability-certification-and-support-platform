@@ -124,15 +124,15 @@ const submitEvaluation = async (req, res, next) => {
             submittedAt: new Date(),
         };
 
-        application.status = 'ASSESSMENT_COMPLETED';
+        application.status = 'DOCTOR_APPROVED';
         application._statusChangedBy = req.user._id;
-        application._statusChangedByRole = req.user.role;
-        application._statusRemarks = `Evaluation submitted: ${disabilityPercentage}% ${disabilityType || application.disabilityType}`;
+        application._statusChangedByRole = 'DOCTOR';
+        application._statusRemarks = `Doctor evaluation submitted and approved: ${disabilityPercentage}% ${disabilityType || application.disabilityType}`;
         await application.save();
 
         res.json({
             success: true,
-            message: 'Evaluation submitted successfully',
+            message: 'Evaluation submitted & case marked as Doctor Approved',
             data: application,
         });
     } catch (error) {

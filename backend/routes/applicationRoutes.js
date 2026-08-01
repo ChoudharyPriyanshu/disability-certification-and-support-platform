@@ -12,6 +12,7 @@ const {
     scheduleAssessment,
     approveApplication,
     rejectApplication,
+    addRemarks,
     acceptDoctorRejection,
     overrideAndReassign,
     getApplicationHistory,
@@ -38,6 +39,7 @@ router.put('/:id/assign-doctor', protect, authorize('ADMIN'), assignDoctor);
 router.put('/:id/schedule', protect, authorize('ADMIN'), scheduleAssessment);
 router.put('/:id/approve', protect, authorize('ADMIN'), approveApplication);
 router.put('/:id/reject', protect, authorize('ADMIN'), rejectApplication);
+router.put('/:id/remarks', protect, authorize('ADMIN'), addRemarks);
 router.put('/:id/accept-rejection', protect, authorize('ADMIN'), acceptDoctorRejection);
 router.put('/:id/override-reassign', protect, authorize('ADMIN'), overrideAndReassign);
 

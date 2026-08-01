@@ -29,6 +29,7 @@ export const applicationService = {
     schedule: (id, data) => api.put(`/applications/${id}/schedule`, data),
     approve: (id, data) => api.put(`/applications/${id}/approve`, data),
     reject: (id, data) => api.put(`/applications/${id}/reject`, data),
+    addRemarks: (id, data) => api.put(`/applications/${id}/remarks`, data),
     acceptRejection: (id, data) => api.put(`/applications/${id}/accept-rejection`, data),
     overrideReassign: (id, data) => api.put(`/applications/${id}/override-reassign`, data),
 }

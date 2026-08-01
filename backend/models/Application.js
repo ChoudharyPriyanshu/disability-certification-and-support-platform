@@ -69,6 +69,7 @@ const applicationSchema = new mongoose.Schema(
                 'DOCTOR_ASSIGNED',
                 'ASSESSMENT_SCHEDULED',
                 'ASSESSMENT_COMPLETED',
+                'DOCTOR_APPROVED',
                 'DOCUMENTS_REQUESTED',
                 'DOCTOR_REJECTED',
                 'SECONDARY_REVIEW',

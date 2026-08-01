@@ -10,9 +10,9 @@ import toast from 'react-hot-toast'
 const BADGE_MAP = {
     SUBMITTED: 'badge-submitted', UNDER_REVIEW: 'badge-review',
     DOCTOR_ASSIGNED: 'badge-assigned', ASSESSMENT_SCHEDULED: 'badge-scheduled',
-    ASSESSMENT_COMPLETED: 'badge-completed', DOCUMENTS_REQUESTED: 'badge-scheduled',
-    DOCTOR_REJECTED: 'badge-rejected', SECONDARY_REVIEW: 'badge-assigned',
-    APPROVED: 'badge-approved', REJECTED: 'badge-rejected',
+    ASSESSMENT_COMPLETED: 'badge-approved', DOCTOR_APPROVED: 'badge-approved',
+    DOCUMENTS_REQUESTED: 'badge-scheduled', DOCTOR_REJECTED: 'badge-rejected',
+    SECONDARY_REVIEW: 'badge-assigned', APPROVED: 'badge-approved', REJECTED: 'badge-rejected',
 }
 
 const TIME_SLOTS = [
@@ -119,6 +119,10 @@ const AdminApplicationDetail = () => {
         action(() => applicationService.schedule(id, { assessmentDate: isoString }), 'Assessment scheduled')
     }
 
+    const handleAddRemarks = () => {
+        if (!remarks || !remarks.trim()) { toast.error('Please enter remarks before saving'); return }
+        action(() => applicationService.addRemarks(id, { remarks: remarks.trim() }), 'Add remarks')
+    }
     const handleApprove = () => action(() => applicationService.approve(id, { remarks }), 'Application approved')
     const handleReject = () => {
         if (!remarks) { toast.error('Please provide rejection remarks'); return }
@@ -153,13 +157,15 @@ const AdminApplicationDetail = () => {
     const isRejected = app.status === 'REJECTED'
     const isDoctorRejected = app.status === 'DOCTOR_REJECTED'
     const isApproved = app.status === 'APPROVED'
+    const isDoctorApproved = ['DOCTOR_APPROVED', 'ASSESSMENT_COMPLETED'].includes(app.status)
     const isSecondaryReview = app.isSecondaryReview || app.status === 'SECONDARY_REVIEW'
     const isDocsRequested = app.status === 'DOCUMENTS_REQUESTED'
 
     const canReview = app.status === 'SUBMITTED'
     const canAssign = ['SUBMITTED', 'UNDER_REVIEW'].includes(app.status)
     const canSchedule = ['DOCTOR_ASSIGNED', 'SECONDARY_REVIEW'].includes(app.status)
-    const canApprove = app.status === 'ASSESSMENT_COMPLETED'
+    const canApprove = isDoctorApproved
+    const canReject = !['APPROVED', 'REJECTED'].includes(app.status)
     const canGenCert = isApproved
 
     // Current time helper to disable past time slots if today is selected
@@ -403,13 +409,28 @@ const AdminApplicationDetail = () => {
                     {!isRejected && !isApproved && !isDoctorRejected && (
                         <div className="card">
                             <h3 style={{ fontSize: '14px', marginBottom: '10px' }}>Remarks / Notes</h3>
+                            {app.adminRemarks && (
+                                <div style={{ fontSize: '12.5px', color: 'var(--color-slate-600)', background: 'var(--color-slate-50)', padding: '8px 10px', borderRadius: '6px', border: '1px solid var(--border-color)', marginBottom: '10px', fontStyle: 'italic' }}>
+                                    Latest Remark: "{app.adminRemarks}"
+                                </div>
+                            )}
                             <textarea
                                 className="form-input form-textarea"
                                 rows={3}
-                                placeholder="Add remarks for this action..."
+                                placeholder="Add remarks or notes for this application..."
                                 value={remarks}
                                 onChange={(e) => setRemarks(e.target.value)}
+                                style={{ marginBottom: '10px' }}
                             />
+                            <button
+                                type="button"
+                                className="btn btn-secondary"
+                                style={{ width: '100%', justifyContent: 'center' }}
+                                onClick={handleAddRemarks}
+                                disabled={actionLoading === 'Add remarks' || !remarks.trim()}
+                            >
+                                {actionLoading === 'Add remarks' ? <span className="spinner spinner-sm" /> : 'Save Remarks'}
+                            </button>
                         </div>
                     )}
 
@@ -574,26 +595,36 @@ const AdminApplicationDetail = () => {
                         </div>
                     )}
 
-                    {/* Approve/Reject — for non-terminal states */}
-                    {(canReview || canApprove) && !isDoctorRejected && (
+                    {/* Medical Authority Final Decision (Approve / Reject) */}
+                    {(canReview || canApprove || canReject) && !isDoctorRejected && !isApproved && !isRejected && (
                         <div className="card">
-                            <h3 style={{ fontSize: '14px', marginBottom: '10px' }}>Final Decision</h3>
+                            <h3 style={{ fontSize: '14px', marginBottom: '10px' }}>Medical Authority Final Decision</h3>
+
+                            {isDoctorApproved && (
+                                <div style={{ fontSize: '12.5px', color: 'var(--color-green-900)', background: 'var(--color-green-50)', padding: '10px 12px', borderRadius: '6px', border: '1px solid var(--color-green-200)', marginBottom: '14px', lineHeight: 1.4 }}>
+                                    <CheckCircle size={16} color="var(--color-green-700)" style={{ display: 'inline', marginRight: '6px' }} />
+                                    <span><strong>Doctor Approved:</strong> Dr. {app.assignedDoctor?.name || 'Doctor'} has evaluated and approved this application ({app.doctorEvaluation?.disabilityPercentage}% {app.doctorEvaluation?.disabilityType}). Medical Authority can now perform final Approval or Rejection.</span>
+                                </div>
+                            )}
+
                             {canReview && (
                                 <button className="btn btn-secondary" style={{ width: '100%', justifyContent: 'center', marginBottom: '8px' }}
                                     onClick={handleReview} disabled={!!actionLoading}>
                                     Start Review
                                 </button>
                             )}
+
                             {canApprove && (
                                 <button className="btn btn-primary" style={{ width: '100%', justifyContent: 'center', marginBottom: '8px', background: 'var(--color-green-700)' }}
                                     onClick={handleApprove} disabled={!!actionLoading}>
-                                    {actionLoading === 'Application approved' ? <span className="spinner spinner-sm" /> : <><CheckCircle size={14} /> Approve Application</>}
+                                    {actionLoading === 'Application approved' ? <span className="spinner spinner-sm" /> : <><CheckCircle size={14} /> Final Approve Application</>}
                                 </button>
                             )}
-                            {!['APPROVED', 'REJECTED'].includes(app.status) && (
+
+                            {canReject && (
                                 <button className="btn btn-danger" style={{ width: '100%', justifyContent: 'center' }}
                                     onClick={handleReject} disabled={!!actionLoading}>
-                                    {actionLoading === 'Application rejected' ? <span className="spinner spinner-sm" /> : <><XCircle size={14} /> Reject Application</>}
+                                    {actionLoading === 'Application rejected' ? <span className="spinner spinner-sm" /> : <><XCircle size={14} /> Final Reject Application</>}
                                 </button>
                             )}
                         </div>
