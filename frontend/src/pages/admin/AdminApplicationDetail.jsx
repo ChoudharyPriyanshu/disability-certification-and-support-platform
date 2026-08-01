@@ -161,9 +161,12 @@ const AdminApplicationDetail = () => {
     const isSecondaryReview = app.isSecondaryReview || app.status === 'SECONDARY_REVIEW'
     const isDocsRequested = app.status === 'DOCUMENTS_REQUESTED'
 
+    const isDocApprovedByDoctor = app.documentsApprovedByDoctor === true
+    const isAssignedDoctorStage = ['DOCTOR_ASSIGNED', 'SECONDARY_REVIEW'].includes(app.status)
+
     const canReview = app.status === 'SUBMITTED'
     const canAssign = ['SUBMITTED', 'UNDER_REVIEW'].includes(app.status)
-    const canSchedule = ['DOCTOR_ASSIGNED', 'SECONDARY_REVIEW'].includes(app.status)
+    const canSchedule = isAssignedDoctorStage && isDocApprovedByDoctor
     const canApprove = isDoctorApproved
     const canReject = !['APPROVED', 'REJECTED'].includes(app.status)
     const canGenCert = isApproved
@@ -452,7 +455,26 @@ const AdminApplicationDetail = () => {
                         </div>
                     )}
 
-                    {/* Interactive Assessment Scheduling Card */}
+                    {/* Awaiting Doctor Document Approval Card */}
+                    {isAssignedDoctorStage && !isDocApprovedByDoctor && !isDoctorRejected && (
+                        <div className="card" style={{ background: 'var(--color-amber-50)', borderColor: 'var(--color-amber-200)', borderLeft: '4px solid var(--color-amber-600)' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '8px' }}>
+                                <FileQuestion size={18} color="var(--color-amber-700)" />
+                                <h3 style={{ fontSize: '14px', fontWeight: 700, color: 'var(--color-amber-900)', margin: 0 }}>
+                                    Awaiting Doctor Document Approval
+                                </h3>
+                            </div>
+                            <p style={{ fontSize: '12.5px', color: 'var(--color-amber-800)', margin: 0, lineHeight: 1.5 }}>
+                                Dr. <strong>{app.assignedDoctor?.name || 'Assigned Doctor'}</strong> is currently evaluating the applicant's submitted documents.
+                            </p>
+                            <div style={{ marginTop: '10px', padding: '8px 10px', background: 'var(--surface-secondary)', borderRadius: '6px', border: '1px solid var(--color-amber-200)', fontSize: '11.5px', color: 'var(--color-slate-700)', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                <Clock size={13} color="var(--color-amber-600)" />
+                                <span>The <strong>Schedule Assessment</strong> option will unlock here automatically once the doctor approves the documents.</span>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* Interactive Assessment Scheduling Card — Visible ONLY after Doctor Approval */}
                     {canSchedule && !isDoctorRejected && (
                         <div className="card" style={{ border: '1.5px solid var(--color-blue-200)', background: 'linear-gradient(to bottom, #ffffff, #f8fafc)' }}>
                             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '12px' }}>

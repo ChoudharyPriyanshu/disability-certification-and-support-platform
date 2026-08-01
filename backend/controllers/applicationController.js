@@ -336,11 +336,11 @@ const scheduleAssessment = async (req, res, next) => {
             });
         }
 
-        // If documents were requested, doctor MUST approve resubmitted documents before assessment can be scheduled
-        if (application.revisionCount > 0 && !application.documentsApprovedByDoctor) {
+        // Doctor MUST approve documents before assessment can be scheduled
+        if (!application.documentsApprovedByDoctor) {
             return res.status(400).json({
                 success: false,
-                message: 'Cannot schedule assessment — resubmitted documents must be reviewed and approved by the assigned doctor first',
+                message: 'Cannot schedule assessment — applicant documents must be reviewed and approved by the assigned doctor first',
             });
         }
 
