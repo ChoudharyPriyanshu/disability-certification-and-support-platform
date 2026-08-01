@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { doctorService } from '../../services/apiServices'
 import DashboardLayout from '../../layouts/DashboardLayout'
-import { AlertCircle, CheckCircle, FileText, Download, Eye, XCircle } from 'lucide-react'
+import { AlertCircle, CheckCircle, FileText, Download, Eye, XCircle, FileQuestion, History, RefreshCw, ShieldAlert } from 'lucide-react'
 import { motion } from 'framer-motion'
 import toast from 'react-hot-toast'
 
@@ -20,7 +20,11 @@ const CaseDetail = () => {
     const [submitted, setSubmitted] = useState(false)
     const [form, setForm] = useState({ disabilityType: '', disabilityPercentage: '', notes: '' })
     const [files, setFiles] = useState([])
-    const [processingDoc, setProcessingDoc] = useState(null)
+
+    // Doctor Decision state
+    const [decisionMode, setDecisionMode] = useState('') // 'REQUEST_DOCUMENTS' | 'FINAL_REJECT' | ''
+    const [decisionRemarks, setDecisionRemarks] = useState('')
+    const [decisionLoading, setDecisionLoading] = useState(false)
 
     useEffect(() => {
         doctorService.getCaseDetail(id)
@@ -49,26 +53,30 @@ const CaseDetail = () => {
         setFiles((prev) => prev.filter((_, i) => i !== index))
     }
 
-    const handleVerifyDoc = async (docId, status) => {
-        let remarks = ''
-        if (status === 'REJECTED') {
-            remarks = window.prompt('Please enter reason for rejection:')
-            if (remarks === null) return // Cancelled
+    const handleDoctorDecision = async (decision) => {
+        if (['REQUEST_DOCUMENTS', 'FINAL_REJECT'].includes(decision) && !decisionRemarks.trim()) {
+            toast.error('Remarks are mandatory for this action')
+            return
         }
 
-        setProcessingDoc(docId)
+        setDecisionLoading(true)
         try {
-            const res = await doctorService.verifyDocument(id, docId, { status, remarks })
+            const res = await doctorService.submitDecision(id, {
+                decision,
+                remarks: decisionRemarks.trim(),
+            })
             setCaseData(res.data.data)
-            toast.success(`Document ${status.toLowerCase()} successfully`)
+            toast.success(res.data.message || 'Decision submitted successfully')
+            setDecisionMode('')
+            setDecisionRemarks('')
         } catch (err) {
-            toast.error(err.response?.data?.message || 'Verification failed')
+            toast.error(err.response?.data?.message || 'Failed to submit decision')
         } finally {
-            setProcessingDoc(null)
+            setDecisionLoading(false)
         }
     }
 
-    const handleSubmit = async (e) => {
+    const handleSubmitEvaluation = async (e) => {
         e.preventDefault()
         if (!form.disabilityType || !form.disabilityPercentage) {
             toast.error('Please fill in all required fields')
@@ -100,11 +108,27 @@ const CaseDetail = () => {
     if (!caseData) return <DashboardLayout pageTitle="Case Assessment"><div className="alert alert-danger">Case not found</div></DashboardLayout>
 
     const patient = caseData.applicant
-    const isRejected = caseData.status === 'REJECTED'
+    const isRejected = ['REJECTED', 'DOCTOR_REJECTED'].includes(caseData.status)
+    const isDocsRequested = caseData.status === 'DOCUMENTS_REQUESTED'
+    const isSecondaryReview = caseData.isSecondaryReview || caseData.status === 'SECONDARY_REVIEW'
 
     return (
         <DashboardLayout pageTitle="Case Assessment" pageSubtitle={`Patient: ${caseData.applicantName}`}>
-            <div style={{ maxWidth: '640px', display: 'flex', flexDirection: 'column', gap: '24px' }}>
+            <div style={{ maxWidth: '680px', display: 'flex', flexDirection: 'column', gap: '24px' }}>
+                
+                {/* Secondary Review Banner */}
+                {isSecondaryReview && (
+                    <div className="card" style={{ background: 'var(--color-blue-50)', borderColor: 'var(--color-blue-200)', borderLeft: '4px solid var(--color-blue-600)' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '6px' }}>
+                            <ShieldAlert size={20} color="var(--color-blue-700)" />
+                            <h3 style={{ fontSize: '15px', color: 'var(--color-blue-900)' }}>Secondary Review (Medical Authority Reassignment)</h3>
+                        </div>
+                        <p style={{ fontSize: '13px', color: 'var(--color-blue-800)', margin: 0, lineHeight: 1.5 }}>
+                            This application was previously rejected by another doctor and reassigned to you by the Medical Authority for an independent second review.
+                        </p>
+                    </div>
+                )}
+
                 {/* Patient details */}
                 <div className="card">
                     <h3 style={{ fontSize: '1rem', marginBottom: '14px' }}>Patient Information</h3>
@@ -141,7 +165,7 @@ const CaseDetail = () => {
                 <div className="card">
                     <h3 style={{ fontSize: '1rem', marginBottom: '14px', display: 'flex', alignItems: 'center', gap: '8px' }}>
                         <FileText size={16} color="var(--color-slate-500)" />
-                        Uploaded Documents
+                        Uploaded Patient Documents
                         <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--color-slate-400)', marginLeft: '4px' }}>
                             ({caseData.documents?.length || 0})
                         </span>
@@ -153,97 +177,188 @@ const CaseDetail = () => {
                     ) : (
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                             {caseData.documents.map((doc, i) => (
-                                    <div key={i} className="card-inset" style={{
-                                        display: 'flex', flexDirection: 'column', gap: '10px', padding: '12px 14px',
-                                    }}>
-                                        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                                            <FileText size={16} color="var(--color-green-600)" style={{ flexShrink: 0 }} />
-                                            <div style={{ flex: 1, minWidth: 0 }}>
-                                                <div style={{ fontSize: '13.5px', fontWeight: 600, color: 'var(--color-slate-800)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                                    {doc.name}
-                                                </div>
-                                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                                    {doc.type && (
-                                                        <div style={{ fontSize: '11px', color: 'var(--color-slate-400)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                                                            {doc.type.replace(/_/g, ' ')}
-                                                        </div>
-                                                    )}
-                                                    <div style={{
-                                                        fontSize: '10px', fontWeight: 700, padding: '2px 6px', borderRadius: '4px',
-                                                        background: doc.status === 'APPROVED' ? 'var(--color-green-100)' : doc.status === 'REJECTED' ? 'var(--color-rose-100)' : 'var(--color-slate-100)',
-                                                        color: doc.status === 'APPROVED' ? 'var(--color-green-700)' : doc.status === 'REJECTED' ? 'var(--color-rose-700)' : 'var(--color-slate-600)',
-                                                    }}>
-                                                        {doc.status || 'PENDING'}
-                                                    </div>
-                                                </div>
-                                            </div>
-                                            <div style={{ display: 'flex', gap: '4px', flexShrink: 0 }}>
-                                                <a href={doc.url} target="_blank" rel="noreferrer"
-                                                    className="btn btn-ghost btn-sm"
-                                                    style={{ padding: '5px 10px', fontSize: '12px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                                                    <Eye size={13} />
-                                                </a>
-                                                <a href={doc.url} download={doc.name}
-                                                    className="btn btn-ghost btn-sm"
-                                                    style={{ padding: '5px 10px', fontSize: '12px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                                                    <Download size={13} />
-                                                </a>
-                                            </div>
+                                <div key={i} className="card-inset" style={{
+                                    display: 'flex', alignItems: 'center', gap: '12px', padding: '12px 14px',
+                                }}>
+                                    <FileText size={16} color="var(--color-green-600)" style={{ flexShrink: 0 }} />
+                                    <div style={{ flex: 1, minWidth: 0 }}>
+                                        <div style={{ fontSize: '13.5px', fontWeight: 600, color: 'var(--color-slate-800)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                            {doc.name}
                                         </div>
-
-                                        {doc.doctorRemarks && (
-                                            <div style={{ fontSize: '12px', padding: '8px 12px', background: 'var(--surface-secondary)', borderRadius: '4px', color: 'var(--color-slate-600)', borderLeft: '2px solid var(--color-rose-400)' }}>
-                                                <strong>Doctor's Remarks:</strong> {doc.doctorRemarks}
-                                            </div>
-                                        )}
-
-                                        {!submitted && !isRejected && (
-                                            <div style={{ display: 'flex', gap: '8px', borderTop: '1px solid var(--border-color)', paddingTop: '10px', marginTop: '2px' }}>
-                                                <button type="button"
-                                                    onClick={() => handleVerifyDoc(doc._id, 'APPROVED')}
-                                                    disabled={processingDoc === doc._id || doc.status === 'APPROVED'}
-                                                    className="btn btn-sm"
-                                                    style={{ 
-                                                        flex: 1, fontSize: '11px', padding: '6px', justifyContent: 'center',
-                                                        background: doc.status === 'APPROVED' ? 'var(--color-green-50)' : 'var(--color-white)',
-                                                        borderColor: doc.status === 'APPROVED' ? 'var(--color-green-200)' : 'var(--border-color)',
-                                                        color: doc.status === 'APPROVED' ? 'var(--color-green-700)' : 'var(--color-slate-600)'
-                                                    }}>
-                                                    {processingDoc === doc._id ? <span className="spinner spinner-sm" /> : 'Approve'}
-                                                </button>
-                                                <button type="button"
-                                                    onClick={() => handleVerifyDoc(doc._id, 'REJECTED')}
-                                                    disabled={processingDoc === doc._id || doc.status === 'REJECTED'}
-                                                    className="btn btn-sm"
-                                                    style={{ 
-                                                        flex: 1, fontSize: '11px', padding: '6px', justifyContent: 'center',
-                                                        background: doc.status === 'REJECTED' ? 'var(--color-rose-50)' : 'var(--color-white)',
-                                                        borderColor: doc.status === 'REJECTED' ? 'var(--color-rose-200)' : 'var(--border-color)',
-                                                        color: doc.status === 'REJECTED' ? 'var(--color-rose-700)' : 'var(--color-slate-600)'
-                                                    }}>
-                                                    Reject
-                                                </button>
-                                            </div>
-                                        )}
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                            {doc.type && (
+                                                <div style={{ fontSize: '11px', color: 'var(--color-slate-400)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                                                    {doc.type.replace(/_/g, ' ')}
+                                                </div>
+                                            )}
+                                        </div>
                                     </div>
+                                    <div style={{ display: 'flex', gap: '6px', flexShrink: 0 }}>
+                                        <a href={doc.url} target="_blank" rel="noreferrer"
+                                            className="btn btn-ghost btn-sm"
+                                            style={{ padding: '5px 10px', fontSize: '12px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                                            <Eye size={13} /> View
+                                        </a>
+                                        <a href={doc.url} download={doc.name}
+                                            className="btn btn-ghost btn-sm"
+                                            style={{ padding: '5px 10px', fontSize: '12px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                                            <Download size={13} /> Download
+                                        </a>
+                                    </div>
+                                </div>
                             ))}
                         </div>
                     )}
                 </div>
 
-                {/* Rejection Notice */}
-                {isRejected && (
-                    <div className="card" style={{ background: '#fef2f2', borderColor: '#fecaca', textAlign: 'center', padding: '32px 24px' }}>
-                        <XCircle size={40} color="var(--color-danger)" style={{ margin: '0 auto 12px' }} />
-                        <h3 style={{ fontSize: '1rem', color: 'var(--color-danger)', marginBottom: '8px' }}>Application Rejected</h3>
-                        <p style={{ fontSize: '13px', color: 'var(--color-slate-500)', margin: 0 }}>
-                            This application has been rejected by the medical authority. No further evaluation is required.
+                {/* Doctor Document Review Decision Action Card */}
+                {!submitted && !isRejected && !isDocsRequested && (
+                    <div className="card" style={{ borderColor: 'var(--color-green-300)' }}>
+                        <h3 style={{ fontSize: '1rem', marginBottom: '8px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                            <CheckCircle size={18} color="var(--color-green-700)" />
+                            Doctor Document Review Decision
+                        </h3>
+                        <p style={{ fontSize: '13px', color: 'var(--color-slate-500)', marginBottom: '16px' }}>
+                            Review the uploaded patient documents and choose your evaluation decision below.
+                        </p>
+
+                        {caseData.revisionCount > 0 && !caseData.documentsApprovedByDoctor && (
+                            <div className="alert alert-info" style={{ marginBottom: '16px', fontSize: '13px' }}>
+                                <AlertCircle size={16} style={{ flexShrink: 0 }} />
+                                <span><strong>Resubmitted Documents Pending Approval:</strong> The applicant has resubmitted the requested documents. Please review them and click <strong>Approve Documents</strong> to authorize Medical Authority assessment scheduling.</span>
+                            </div>
+                        )}
+
+                        {decisionMode ? (
+                            <div className="card-inset" style={{ padding: '16px', background: 'var(--color-white)', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
+                                <div style={{ fontSize: '13px', fontWeight: 700, color: decisionMode === 'FINAL_REJECT' ? 'var(--color-danger)' : 'var(--color-blue-800)', marginBottom: '8px' }}>
+                                    {decisionMode === 'FINAL_REJECT' ? 'Final Reject Case' : 'Request Additional Documents from Applicant'}
+                                </div>
+                                <label className="form-label" style={{ fontSize: '12px' }}>
+                                    Mandatory Remarks / Justification *
+                                </label>
+                                <textarea
+                                    className="form-input form-textarea"
+                                    rows={3}
+                                    placeholder={decisionMode === 'FINAL_REJECT' ? 'Enter clinical reasons for rejecting this application...' : 'Specify which additional documents are required from the applicant...'}
+                                    value={decisionRemarks}
+                                    onChange={(e) => setDecisionRemarks(e.target.value)}
+                                    required
+                                    style={{ marginBottom: '12px', fontSize: '13px' }}
+                                />
+                                <div style={{ display: 'flex', gap: '10px' }}>
+                                    <button
+                                        type="button"
+                                        className="btn btn-secondary btn-sm"
+                                        onClick={() => { setDecisionMode(''); setDecisionRemarks(''); }}
+                                        disabled={decisionLoading}
+                                    >
+                                        Cancel
+                                    </button>
+                                    <button
+                                        type="button"
+                                        className={`btn btn-sm ${decisionMode === 'FINAL_REJECT' ? 'btn-danger' : 'btn-primary'}`}
+                                        onClick={() => handleDoctorDecision(decisionMode)}
+                                        disabled={decisionLoading || !decisionRemarks.trim()}
+                                        style={{ flex: 1, justifyContent: 'center' }}
+                                    >
+                                        {decisionLoading ? <span className="spinner spinner-sm" /> : `Confirm ${decisionMode === 'FINAL_REJECT' ? 'Final Reject' : 'Document Request'}`}
+                                    </button>
+                                </div>
+                            </div>
+                        ) : (
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '10px' }}>
+                                <button
+                                    type="button"
+                                    className="btn btn-secondary"
+                                    style={{ justifyContent: 'center', borderColor: 'var(--color-green-600)', color: 'var(--color-green-700)', background: 'var(--color-green-50)', fontSize: '12.5px', padding: '10px 8px' }}
+                                    onClick={() => handleDoctorDecision('APPROVE')}
+                                    disabled={decisionLoading}
+                                >
+                                    <CheckCircle size={15} /> Approve Documents
+                                </button>
+                                <button
+                                    type="button"
+                                    className="btn btn-secondary"
+                                    style={{ justifyContent: 'center', borderColor: 'var(--color-blue-400)', color: 'var(--color-blue-700)', background: 'var(--color-blue-50)', fontSize: '12.5px', padding: '10px 8px' }}
+                                    onClick={() => setDecisionMode('REQUEST_DOCUMENTS')}
+                                    disabled={decisionLoading}
+                                >
+                                    <FileQuestion size={15} /> Request More Docs
+                                </button>
+                                <button
+                                    type="button"
+                                    className="btn btn-danger"
+                                    style={{ justifyContent: 'center', fontSize: '12.5px', padding: '10px 8px' }}
+                                    onClick={() => setDecisionMode('FINAL_REJECT')}
+                                    disabled={decisionLoading}
+                                >
+                                    <XCircle size={15} /> Final Reject
+                                </button>
+                            </div>
+                        )}
+                    </div>
+                )}
+
+                {/* Documents Requested Banner if state is DOCUMENTS_REQUESTED */}
+                {isDocsRequested && (
+                    <div className="card" style={{ background: 'var(--color-amber-50)', borderColor: 'var(--color-amber-200)', textAlign: 'center', padding: '24px' }}>
+                        <FileQuestion size={36} color="var(--color-amber-700)" style={{ margin: '0 auto 10px' }} />
+                        <h3 style={{ fontSize: '1rem', color: 'var(--color-amber-900)', marginBottom: '6px' }}>Additional Documents Requested</h3>
+                        <p style={{ fontSize: '13px', color: 'var(--color-amber-800)', margin: 0 }}>
+                            You have requested additional documents from the applicant. The application is pending applicant resubmission.
                         </p>
                     </div>
                 )}
 
+                {/* Document Revision History */}
+                {caseData.documentRevisions?.length > 0 && (
+                    <div className="card">
+                        <h3 style={{ fontSize: '1rem', marginBottom: '14px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                            <History size={16} color="var(--color-slate-500)" />
+                            Document Revision History ({caseData.documentRevisions.length})
+                        </h3>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                            {caseData.documentRevisions.map((rev) => (
+                                <div key={rev.revisionNumber} className="card-inset" style={{ padding: '14px', borderRadius: '8px' }}>
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+                                        <div style={{ fontSize: '12.5px', fontWeight: 700, color: 'var(--color-slate-800)' }}>
+                                            Revision #{rev.revisionNumber}
+                                        </div>
+                                        <div style={{ fontSize: '11px', color: 'var(--color-slate-400)' }}>
+                                            Requested: {new Date(rev.requestedAt).toLocaleDateString('en-IN')}
+                                        </div>
+                                    </div>
+                                    <div style={{ fontSize: '13px', color: 'var(--color-slate-700)', background: 'white', padding: '8px 12px', borderRadius: '6px', borderLeft: '3px solid var(--color-amber-500)', marginBottom: '8px' }}>
+                                        <strong>Doctor Remarks:</strong> {rev.doctorRemarks}
+                                    </div>
+                                    <div style={{ fontSize: '11px', color: rev.resubmittedAt ? 'var(--color-green-700)' : 'var(--color-amber-700)', fontWeight: 600 }}>
+                                        {rev.resubmittedAt ? `Resubmitted on ${new Date(rev.resubmittedAt).toLocaleDateString('en-IN')}` : 'Pending applicant resubmission'}
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+                )}
+
+                {/* Rejection Notice */}
+                {isRejected && (
+                    <div className="card" style={{ background: '#fef2f2', borderColor: '#fecaca', textAlign: 'center', padding: '32px 24px' }}>
+                        <XCircle size={40} color="var(--color-danger)" style={{ margin: '0 auto 12px' }} />
+                        <h3 style={{ fontSize: '1rem', color: 'var(--color-danger)', marginBottom: '8px' }}>Application Doctor Rejected</h3>
+                        <p style={{ fontSize: '13px', color: 'var(--color-slate-500)', margin: 0 }}>
+                            This application was marked as Final Reject and escalated to the Medical Authority for review.
+                        </p>
+                        {caseData.doctorRejectionRemarks && (
+                            <div style={{ marginTop: '12px', padding: '10px 14px', background: 'white', borderRadius: '6px', border: '1px solid #fecaca', textAlign: 'left', fontSize: '13px' }}>
+                                <strong>Rejection Reason:</strong> {caseData.doctorRejectionRemarks}
+                            </div>
+                        )}
+                    </div>
+                )}
+
                 {/* Evaluation form */}
-                {!isRejected && (submitted ? (
+                {!isRejected && !isDocsRequested && (submitted ? (
                     <motion.div
                         initial={{ opacity: 0, scale: 0.95 }}
                         animate={{ opacity: 1, scale: 1 }}
@@ -258,35 +373,6 @@ const CaseDetail = () => {
                             {form.disabilityType} — {form.disabilityPercentage}% disability<br />
                             Your evaluation has been sent to the medical authority.
                         </p>
-                        {caseData.doctorEvaluation?.supportingDocuments?.length > 0 && (
-                            <div style={{ textAlign: 'left', background: 'var(--color-white)', borderRadius: 'var(--radius-md)', padding: '16px', border: '1px solid var(--color-green-200)' }}>
-                                <h4 style={{ fontSize: '12px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--color-slate-400)', marginBottom: '10px', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                                    <FileText size={14} /> Supporting Evidence
-                                </h4>
-                                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                                    {caseData.doctorEvaluation.supportingDocuments.map((doc, i) => (
-                                        <div key={i} style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                                            <div style={{ 
-                                                width: '32px', height: '32px', borderRadius: '4px', 
-                                                background: 'var(--color-slate-50)', display: 'flex', 
-                                                alignItems: 'center', justifyContent: 'center', flexShrink: 0 
-                                            }}>
-                                                {doc.type === 'photograph' ? <Eye size={16} color="var(--color-green-600)" /> : <FileText size={16} color="var(--color-blue-600)" />}
-                                            </div>
-                                            <div style={{ flex: 1, minWidth: 0 }}>
-                                                <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--color-slate-700)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                                    {doc.name}
-                                                </div>
-                                                <div style={{ fontSize: '11px', color: 'var(--color-slate-400)', textTransform: 'uppercase' }}>{doc.type}</div>
-                                            </div>
-                                            <a href={doc.url} target="_blank" rel="noreferrer" className="btn btn-ghost btn-sm" style={{ padding: '4px 8px', fontSize: '11px' }}>
-                                                View
-                                            </a>
-                                        </div>
-                                    ))}
-                                </div>
-                            </div>
-                        )}
                     </motion.div>
                 ) : (
                     <div className="card">
@@ -299,12 +385,12 @@ const CaseDetail = () => {
                             <div className="alert alert-warning" style={{ marginBottom: 0 }}>
                                 <AlertCircle size={16} />
                                 <div>
-                                    <strong>Evaluation Locked:</strong> You can only submit the final evaluation after the assessment has been scheduled by the administrator.
+                                    <strong>Medical Evaluation Locked:</strong> You can only submit the final evaluation after the assessment date has been scheduled by the Medical Authority.
                                     <div style={{ fontSize: '12px', marginTop: '4px', opacity: 0.8 }}>Current Status: {caseData.status.replace(/_/g, ' ')}</div>
                                 </div>
                             </div>
                         ) : (
-                            <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
+                            <form onSubmit={handleSubmitEvaluation} style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
                                 <div className="form-field">
                                     <label className="form-label">Confirmed Disability Type</label>
                                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '8px' }}>

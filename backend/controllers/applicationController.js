@@ -329,14 +329,44 @@ const scheduleAssessment = async (req, res, next) => {
             });
         }
 
-        if (application.status !== 'DOCTOR_ASSIGNED') {
+        if (!['DOCTOR_ASSIGNED', 'SECONDARY_REVIEW'].includes(application.status)) {
             return res.status(400).json({
                 success: false,
                 message: `Cannot schedule assessment — current status: ${application.status}`,
             });
         }
 
-        application.assessmentDate = assessmentDate;
+        // If documents were requested, doctor MUST approve resubmitted documents before assessment can be scheduled
+        if (application.revisionCount > 0 && !application.documentsApprovedByDoctor) {
+            return res.status(400).json({
+                success: false,
+                message: 'Cannot schedule assessment — resubmitted documents must be reviewed and approved by the assigned doctor first',
+            });
+        }
+
+        if (!assessmentDate) {
+            return res.status(400).json({
+                success: false,
+                message: 'Please select an assessment date and time slot',
+            });
+        }
+
+        const scheduledTime = new Date(assessmentDate);
+        if (isNaN(scheduledTime.getTime())) {
+            return res.status(400).json({
+                success: false,
+                message: 'Invalid assessment date format',
+            });
+        }
+
+        if (scheduledTime.getTime() < Date.now() - 5 * 60 * 1000) {
+            return res.status(400).json({
+                success: false,
+                message: 'Assessment date and time cannot be in the past',
+            });
+        }
+
+        application.assessmentDate = scheduledTime;
         application.status = 'ASSESSMENT_SCHEDULED';
         application._statusChangedBy = req.user._id;
         application._statusChangedByRole = req.user.role;
@@ -480,16 +510,218 @@ const getApplicationHistory = async (req, res, next) => {
     }
 };
 
+/**
+ * @desc    Resubmit requested documents (Applicant)
+ * @route   POST /api/applications/:id/resubmit-documents
+ * @access  Private (PwD User)
+ */
+const resubmitDocuments = async (req, res, next) => {
+    try {
+        const application = await Application.findById(req.params.id);
+
+        if (!application) {
+            return res.status(404).json({
+                success: false,
+                message: 'Application not found',
+            });
+        }
+
+        if (application.applicant.toString() !== req.user._id.toString()) {
+            return res.status(403).json({
+                success: false,
+                message: 'Not authorized',
+            });
+        }
+
+        if (application.status !== 'DOCUMENTS_REQUESTED') {
+            return res.status(400).json({
+                success: false,
+                message: 'Document resubmission is only allowed when additional documents are requested',
+            });
+        }
+
+        if (!req.files || req.files.length === 0) {
+            return res.status(400).json({
+                success: false,
+                message: 'Please attach at least one document to resubmit',
+            });
+        }
+
+        const newDocs = req.files.map((file) => ({
+            name: file.originalname,
+            url: `/uploads/${req.user._id}/${file.filename}`,
+            type: req.body.documentType || 'other',
+            uploadedAt: new Date(),
+        }));
+
+        application.documents.push(...newDocs);
+
+        // Update latest revision record with resubmission timestamp
+        if (application.documentRevisions && application.documentRevisions.length > 0) {
+            const latestRev = application.documentRevisions[application.documentRevisions.length - 1];
+            latestRev.resubmittedAt = new Date();
+        }
+
+        // Auto-route back to doctor for document review (DOCTOR_ASSIGNED or SECONDARY_REVIEW)
+        application.status = application.isSecondaryReview ? 'SECONDARY_REVIEW' : 'DOCTOR_ASSIGNED';
+        application.documentsApprovedByDoctor = false;
+        application._statusChangedBy = req.user._id;
+        application._statusChangedByRole = 'PWD_USER';
+        application._statusRemarks = 'Requested documents resubmitted by applicant. Pending doctor document approval.';
+        await application.save();
+
+        res.json({
+            success: true,
+            message: 'Documents resubmitted successfully. Application routed back to assigned doctor.',
+            data: application,
+        });
+    } catch (error) {
+        next(error);
+    }
+};
+
+/**
+ * @desc    Accept doctor rejection (Medical Authority / Admin)
+ * @route   PUT /api/applications/:id/accept-rejection
+ * @access  Private (Admin)
+ */
+const acceptDoctorRejection = async (req, res, next) => {
+    try {
+        const application = await Application.findById(req.params.id);
+
+        if (!application) {
+            return res.status(404).json({
+                success: false,
+                message: 'Application not found',
+            });
+        }
+
+        if (application.status !== 'DOCTOR_REJECTED') {
+            return res.status(400).json({
+                success: false,
+                message: 'Accept rejection action is only applicable for doctor-rejected applications',
+            });
+        }
+
+        const remarks = req.body.remarks?.trim() || 'Doctor rejection accepted by Medical Authority';
+
+        application.status = 'REJECTED';
+        application.adminRemarks = remarks;
+        application.reviewedBy = req.user._id;
+        application._statusChangedBy = req.user._id;
+        application._statusChangedByRole = 'ADMIN';
+        application._statusRemarks = remarks;
+        await application.save();
+
+        res.json({
+            success: true,
+            message: 'Doctor rejection accepted. Application finalized as REJECTED.',
+            data: application,
+        });
+    } catch (error) {
+        next(error);
+    }
+};
+
+/**
+ * @desc    Override doctor rejection & reassign to second doctor (Medical Authority / Admin)
+ * @route   PUT /api/applications/:id/override-reassign
+ * @access  Private (Admin)
+ */
+const overrideAndReassign = async (req, res, next) => {
+    try {
+        const { doctorId, remarks } = req.body;
+
+        const application = await Application.findById(req.params.id);
+
+        if (!application) {
+            return res.status(404).json({
+                success: false,
+                message: 'Application not found',
+            });
+        }
+
+        if (application.status !== 'DOCTOR_REJECTED') {
+            return res.status(400).json({
+                success: false,
+                message: 'Medical Authority override re-assignment is only allowed for doctor-rejected applications',
+            });
+        }
+
+        if (!remarks || !remarks.trim()) {
+            return res.status(400).json({
+                success: false,
+                message: 'Mandatory remarks required for Medical Authority override re-assignment',
+            });
+        }
+
+        if (application.isOverrideApplied || application.overrideCount >= 1) {
+            return res.status(400).json({
+                success: false,
+                message: 'Medical Authority override has already been exercised once for this application. Re-assignment is not permitted.',
+            });
+        }
+
+        const newDoctor = await Doctor.findById(doctorId);
+        if (!newDoctor) {
+            return res.status(404).json({
+                success: false,
+                message: 'Target doctor not found',
+            });
+        }
+
+        // Prevent assigning the same doctor who previously rejected
+        const isSameAssigned = application.assignedDoctor && application.assignedDoctor.toString() === doctorId.toString();
+        const isPreviousDoctor = application.previousDoctors?.some((pd) => pd.doctor?.toString() === doctorId.toString());
+
+        if (isSameAssigned || isPreviousDoctor) {
+            return res.status(400).json({
+                success: false,
+                message: 'Cannot reassign application to the same doctor who previously evaluated/rejected it',
+            });
+        }
+
+        application.assignedDoctor = doctorId;
+        application.isSecondaryReview = true;
+        application.isOverrideApplied = true;
+        application.overrideCount = (application.overrideCount || 0) + 1;
+        application.status = 'SECONDARY_REVIEW';
+        application.reviewedBy = req.user._id;
+        application.adminRemarks = remarks.trim();
+
+        application._statusChangedBy = req.user._id;
+        application._statusChangedByRole = 'ADMIN';
+        application._statusRemarks = `Medical Authority Override: Reassigned to Dr. ${newDoctor.name} for Secondary Review. Remarks: ${remarks.trim()}`;
+        await application.save();
+
+        if (!newDoctor.assignedCases.includes(application._id)) {
+            newDoctor.assignedCases.push(application._id);
+            await newDoctor.save();
+        }
+
+        res.json({
+            success: true,
+            message: `Medical Authority override exercised. Reassigned to Dr. ${newDoctor.name} for Secondary Review.`,
+            data: application,
+        });
+    } catch (error) {
+        next(error);
+    }
+};
+
 module.exports = {
     submitApplication,
     getMyApplications,
     getApplication,
     uploadDocuments,
+    resubmitDocuments,
     getAllApplications,
     reviewApplication,
     assignDoctor,
     scheduleAssessment,
     approveApplication,
     rejectApplication,
+    acceptDoctorRejection,
+    overrideAndReassign,
     getApplicationHistory,
 };

@@ -19,6 +19,9 @@ export const applicationService = {
     uploadDocuments: (id, data) => api.post(`/applications/${id}/documents`, data, {
         headers: { 'Content-Type': 'multipart/form-data' },
     }),
+    resubmitDocuments: (id, data) => api.post(`/applications/${id}/resubmit-documents`, data, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+    }),
     // Admin
     getAll: (params) => api.get('/applications', { params }),
     review: (id, data) => api.put(`/applications/${id}/review`, data),
@@ -26,6 +29,8 @@ export const applicationService = {
     schedule: (id, data) => api.put(`/applications/${id}/schedule`, data),
     approve: (id, data) => api.put(`/applications/${id}/approve`, data),
     reject: (id, data) => api.put(`/applications/${id}/reject`, data),
+    acceptRejection: (id, data) => api.put(`/applications/${id}/accept-rejection`, data),
+    overrideReassign: (id, data) => api.put(`/applications/${id}/override-reassign`, data),
 }
 
 export const doctorService = {
@@ -36,6 +41,7 @@ export const doctorService = {
         return api.put(`/doctor/cases/${id}/evaluate`, data, config);
     },
     verifyDocument: (id, docId, data) => api.put(`/doctor/cases/${id}/documents/${docId}/verify`, data),
+    submitDecision: (id, data) => api.post(`/doctor/cases/${id}/decision`, data),
 }
 
 export const certificateService = {

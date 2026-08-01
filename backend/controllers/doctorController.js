@@ -84,7 +84,7 @@ const submitEvaluation = async (req, res, next) => {
         if (application.status !== 'ASSESSMENT_SCHEDULED') {
             return res.status(400).json({
                 success: false,
-                message: `Cannot submit evaluation — assessment must be scheduled first (Current status: ${application.status})`,
+                message: `Cannot submit evaluation — assessment must be scheduled first by the Medical Authority (Current status: ${application.status})`,
             });
         }
 
@@ -196,9 +196,140 @@ const verifyDocument = async (req, res, next) => {
     }
 };
 
+/**
+ * @desc    Submit doctor decision (Approve, Request More Documents, Final Reject)
+ * @route   POST /api/doctor/cases/:id/decision
+ * @access  Private (Doctor)
+ */
+const submitDoctorDecision = async (req, res, next) => {
+    try {
+        const { decision, remarks } = req.body;
+        const { id } = req.params;
+
+        if (!['APPROVE', 'REQUEST_DOCUMENTS', 'FINAL_REJECT'].includes(decision)) {
+            return res.status(400).json({
+                success: false,
+                message: 'Invalid decision type. Must be APPROVE, REQUEST_DOCUMENTS, or FINAL_REJECT',
+            });
+        }
+
+        const application = await Application.findById(id);
+        if (!application) {
+            return res.status(404).json({
+                success: false,
+                message: 'Case not found',
+            });
+        }
+
+        // Row-level authorization check — ensure assigned doctor matches
+        if (!application.assignedDoctor || application.assignedDoctor.toString() !== req.user._id.toString()) {
+            return res.status(403).json({
+                success: false,
+                message: 'Not authorized for this case',
+            });
+        }
+
+        // Prevent decisions on terminal or closed states
+        if (['APPROVED', 'REJECTED'].includes(application.status)) {
+            return res.status(400).json({
+                success: false,
+                message: `Cannot submit decision — application is already ${application.status.toLowerCase()}`,
+            });
+        }
+
+        if (decision === 'REQUEST_DOCUMENTS') {
+            if (!remarks || !remarks.trim()) {
+                return res.status(400).json({
+                    success: false,
+                    message: 'Remarks are mandatory when requesting additional documents',
+                });
+            }
+
+            const newRevNum = (application.revisionCount || 0) + 1;
+            const currentDocsSnapshot = (application.documents || []).map((d) => ({
+                name: d.name,
+                url: d.url,
+                type: d.type,
+                uploadedAt: d.uploadedAt || new Date(),
+            }));
+
+            if (!application.documentRevisions) application.documentRevisions = [];
+            application.documentRevisions.push({
+                revisionNumber: newRevNum,
+                requestedBy: req.user._id,
+                doctorRemarks: remarks.trim(),
+                requestedAt: new Date(),
+                documentsSnapshot: currentDocsSnapshot,
+            });
+
+            application.previousStatus = application.status;
+            application.revisionCount = newRevNum;
+            application.documentsApprovedByDoctor = false;
+            application.status = 'DOCUMENTS_REQUESTED';
+            application._statusChangedBy = req.user._id;
+            application._statusChangedByRole = 'DOCTOR';
+            application._statusRemarks = `Doctor requested additional documents: ${remarks.trim()}`;
+            await application.save();
+
+            return res.json({
+                success: true,
+                message: 'Document request sent to applicant successfully',
+                data: application,
+            });
+        }
+
+        if (decision === 'FINAL_REJECT') {
+            if (!remarks || !remarks.trim()) {
+                return res.status(400).json({
+                    success: false,
+                    message: 'Remarks are mandatory when rejecting an application',
+                });
+            }
+
+            application.status = 'DOCTOR_REJECTED';
+            application.doctorRejectionRemarks = remarks.trim();
+
+            if (!application.previousDoctors) application.previousDoctors = [];
+            application.previousDoctors.push({
+                doctor: req.user._id,
+                rejectedAt: new Date(),
+                remarks: remarks.trim(),
+            });
+
+            application._statusChangedBy = req.user._id;
+            application._statusChangedByRole = 'DOCTOR';
+            application._statusRemarks = `Doctor Final Reject: ${remarks.trim()}`;
+            await application.save();
+
+            return res.json({
+                success: true,
+                message: 'Application marked as Doctor Rejected and escalated to Medical Authority',
+                data: application,
+            });
+        }
+
+        if (decision === 'APPROVE') {
+            application.documentsApprovedByDoctor = true;
+            application._statusChangedBy = req.user._id;
+            application._statusChangedByRole = 'DOCTOR';
+            application._statusRemarks = remarks?.trim() || 'Doctor approved resubmitted documents and case review';
+            await application.save();
+
+            return res.json({
+                success: true,
+                message: 'Case review & documents approved by doctor. Application is ready for assessment scheduling.',
+                data: application,
+            });
+        }
+    } catch (error) {
+        next(error);
+    }
+};
+
 module.exports = {
     getAssignedCases,
     getCaseDetail,
     submitEvaluation,
     verifyDocument,
+    submitDoctorDecision,
 };

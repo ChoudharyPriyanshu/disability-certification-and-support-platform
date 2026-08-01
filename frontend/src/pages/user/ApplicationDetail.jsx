@@ -2,8 +2,9 @@ import { useState, useEffect } from 'react'
 import { useParams } from 'react-router-dom'
 import { applicationService } from '../../services/apiServices'
 import DashboardLayout from '../../layouts/DashboardLayout'
-import { Clock, User, Stethoscope, CheckCircle, XCircle, AlertCircle } from 'lucide-react'
+import { Clock, User, Stethoscope, CheckCircle, XCircle, AlertCircle, FileQuestion, Upload, FileText, History, ShieldAlert } from 'lucide-react'
 import { motion } from 'framer-motion'
+import toast from 'react-hot-toast'
 
 const STATUS_META = {
     SUBMITTED: { label: 'Application Submitted', icon: '○', done: true },
@@ -11,6 +12,9 @@ const STATUS_META = {
     DOCTOR_ASSIGNED: { label: 'Doctor Assigned', icon: '◑', done: true },
     ASSESSMENT_SCHEDULED: { label: 'Assessment Scheduled', icon: '◑', done: true },
     ASSESSMENT_COMPLETED: { label: 'Evaluation Submitted', icon: '◕', done: true },
+    DOCUMENTS_REQUESTED: { label: 'Additional Documents Requested', icon: '?', done: false },
+    DOCTOR_REJECTED: { label: 'Doctor Rejected (Under Authority Review)', icon: '✕', done: false },
+    SECONDARY_REVIEW: { label: 'Under Secondary Review', icon: '◐', done: true },
     APPROVED: { label: 'Application Approved', icon: '●', done: true },
     REJECTED: { label: 'Application Rejected', icon: '✕', done: true },
 }
@@ -25,12 +29,45 @@ const ApplicationDetail = () => {
     const [app, setApp] = useState(null)
     const [loading, setLoading] = useState(true)
 
+    // Document resubmission state
+    const [resubmitFiles, setResubmitFiles] = useState([])
+    const [resubmitLoading, setResubmitLoading] = useState(false)
+
     useEffect(() => {
         applicationService.getById(id)
             .then((res) => setApp(res.data.data))
             .catch(console.error)
             .finally(() => setLoading(false))
     }, [id])
+
+    const handleFileChange = (e) => {
+        setResubmitFiles(Array.from(e.target.files))
+    }
+
+    const handleResubmit = async (e) => {
+        e.preventDefault()
+        if (resubmitFiles.length === 0) {
+            toast.error('Please select at least one file to upload')
+            return
+        }
+
+        setResubmitLoading(true)
+        const formData = new FormData()
+        resubmitFiles.forEach((file) => {
+            formData.append('documents', file)
+        })
+
+        try {
+            const res = await applicationService.resubmitDocuments(id, formData)
+            setApp(res.data.data)
+            toast.success('Documents resubmitted successfully. Case routed back to doctor.')
+            setResubmitFiles([])
+        } catch (err) {
+            toast.error(err.response?.data?.message || 'Failed to resubmit documents')
+        } finally {
+            setResubmitLoading(false)
+        }
+    }
 
     if (loading) return (
         <DashboardLayout pageTitle="Application Detail">
@@ -47,7 +84,9 @@ const ApplicationDetail = () => {
     )
 
     const currentIdx = ALL_STEPS.indexOf(app.status)
-    const isRejected = app.status === 'REJECTED'
+    const isRejected = ['REJECTED', 'DOCTOR_REJECTED'].includes(app.status)
+    const isDocsRequested = app.status === 'DOCUMENTS_REQUESTED'
+    const latestRevision = app.documentRevisions?.length > 0 ? app.documentRevisions[app.documentRevisions.length - 1] : null
 
     return (
         <DashboardLayout
@@ -61,29 +100,99 @@ const ApplicationDetail = () => {
                     animate={{ opacity: 1, y: 0 }}
                     className="card"
                     style={{
-                        background: isRejected ? '#fef2f2' : app.status === 'APPROVED' ? 'var(--color-green-50)' : 'var(--surface-secondary)',
-                        borderColor: isRejected ? '#fecaca' : app.status === 'APPROVED' ? 'var(--color-green-200)' : 'var(--border-color)',
+                        background: isDocsRequested ? 'var(--color-amber-50)' : isRejected ? '#fef2f2' : app.status === 'APPROVED' ? 'var(--color-green-50)' : 'var(--surface-secondary)',
+                        borderColor: isDocsRequested ? 'var(--color-amber-200)' : isRejected ? '#fecaca' : app.status === 'APPROVED' ? 'var(--color-green-200)' : 'var(--border-color)',
                         display: 'flex', alignItems: 'center', gap: '16px',
                     }}
                 >
                     <div style={{
                         width: '48px', height: '48px', borderRadius: '50%', flexShrink: 0,
-                        background: isRejected ? '#fee2e2' : app.status === 'APPROVED' ? 'var(--color-green-100)' : 'var(--color-ivory-dark)',
+                        background: isDocsRequested ? 'var(--color-amber-100)' : isRejected ? '#fee2e2' : app.status === 'APPROVED' ? 'var(--color-green-100)' : 'var(--color-ivory-dark)',
                         display: 'flex', alignItems: 'center', justifyContent: 'center',
                     }}>
                         {app.status === 'APPROVED' ? <CheckCircle size={24} color="var(--color-green-700)" /> :
-                            isRejected ? <XCircle size={24} color="var(--color-danger)" /> :
-                                <Clock size={24} color="var(--color-slate-400)" />}
+                            isDocsRequested ? <FileQuestion size={24} color="var(--color-amber-700)" /> :
+                                isRejected ? <XCircle size={24} color="var(--color-danger)" /> :
+                                    <Clock size={24} color="var(--color-slate-400)" />}
                     </div>
-                    <div>
+                    <div style={{ flex: 1 }}>
                         <div style={{ fontFamily: 'var(--font-serif)', fontWeight: 600, fontSize: '1.0625rem', marginBottom: '4px' }}>
-                            {STATUS_META[app.status]?.label}
+                            {STATUS_META[app.status]?.label || app.status?.replace(/_/g, ' ')}
                         </div>
-                        {app.adminRemarks && (
+                        {isDocsRequested && latestRevision && (
+                            <div style={{ fontSize: '13px', color: 'var(--color-amber-900)', fontWeight: 500 }}>
+                                Doctor Remarks: "{latestRevision.doctorRemarks}"
+                            </div>
+                        )}
+                        {app.adminRemarks && !isDocsRequested && (
                             <div style={{ fontSize: '13px', color: 'var(--color-slate-500)' }}>{app.adminRemarks}</div>
                         )}
                     </div>
                 </motion.div>
+
+                {/* Resubmit Documents Panel (if status === DOCUMENTS_REQUESTED) */}
+                {isDocsRequested && (
+                    <div className="card" style={{ border: '2px solid var(--color-amber-300)', background: 'white' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '12px' }}>
+                            <Upload size={20} color="var(--color-amber-700)" />
+                            <h3 style={{ fontSize: '1rem', color: 'var(--color-amber-900)' }}>
+                                Upload Requested Documents
+                            </h3>
+                        </div>
+                        <p style={{ fontSize: '13.5px', color: 'var(--color-slate-600)', marginBottom: '16px', lineHeight: 1.5 }}>
+                            The evaluating doctor has requested additional documents for your application.<br />
+                            <strong>Doctor's Instructions:</strong> <em>"{latestRevision?.doctorRemarks}"</em>
+                        </p>
+
+                        <form onSubmit={handleResubmit} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                            <div style={{
+                                border: '2px dashed var(--color-amber-300)',
+                                borderRadius: '8px',
+                                padding: '20px',
+                                textAlign: 'center',
+                                background: 'var(--color-amber-50)',
+                                cursor: 'pointer',
+                            }}
+                            onClick={() => document.getElementById('resubmit-upload').click()}
+                            >
+                                <input
+                                    id="resubmit-upload"
+                                    type="file"
+                                    multiple
+                                    onChange={handleFileChange}
+                                    style={{ display: 'none' }}
+                                    accept=".pdf,image/*"
+                                />
+                                <div style={{ fontSize: '14px', fontWeight: 600, color: 'var(--color-amber-900)' }}>
+                                    {resubmitFiles.length > 0 ? `${resubmitFiles.length} file(s) selected` : 'Click to select additional documents'}
+                                </div>
+                                <div style={{ fontSize: '12px', color: 'var(--color-amber-700)', marginTop: '4px' }}>
+                                    PDF, PNG, or JPG up to 5MB
+                                </div>
+                            </div>
+
+                            {resubmitFiles.length > 0 && (
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                                    {resubmitFiles.map((f, i) => (
+                                        <div key={i} className="card-inset" style={{ padding: '8px 12px', fontSize: '12.5px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                            <FileText size={14} color="var(--color-amber-700)" />
+                                            <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{f.name}</span>
+                                        </div>
+                                    ))}
+                                </div>
+                            )}
+
+                            <button
+                                type="submit"
+                                className="btn btn-primary"
+                                disabled={resubmitLoading || resubmitFiles.length === 0}
+                                style={{ justifyContent: 'center', background: 'var(--color-amber-700)', borderColor: 'var(--color-amber-800)' }}
+                            >
+                                {resubmitLoading ? <span className="spinner spinner-sm" /> : 'Submit Requested Documents'}
+                            </button>
+                        </form>
+                    </div>
+                )}
 
                 {/* Timeline */}
                 <div className="card">
@@ -91,7 +200,6 @@ const ApplicationDetail = () => {
                     <div className="timeline">
                         {ALL_STEPS.map((s, i) => {
                             const isPast = i < currentIdx || (s === app.status && !isRejected)
-                            const isCurrent = s === app.status
                             const histEntry = app.statusHistory?.find((h) => h.status === s)
                             return (
                                 <div key={s} className="timeline-item">
@@ -122,6 +230,31 @@ const ApplicationDetail = () => {
                     </div>
                 </div>
 
+                {/* Document Revision History for Applicant */}
+                {app.documentRevisions?.length > 0 && (
+                    <div className="card">
+                        <h3 style={{ fontSize: '1rem', marginBottom: '14px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                            <History size={16} color="var(--color-slate-500)" />
+                            Document Request History
+                        </h3>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                            {app.documentRevisions.map((rev) => (
+                                <div key={rev.revisionNumber} className="card-inset" style={{ padding: '12px 14px', borderRadius: '8px' }}>
+                                    <div style={{ fontSize: '12px', fontWeight: 700, color: 'var(--color-slate-800)', marginBottom: '4px' }}>
+                                        Revision #{rev.revisionNumber} — Requested on {new Date(rev.requestedAt).toLocaleDateString('en-IN')}
+                                    </div>
+                                    <div style={{ fontSize: '13px', color: 'var(--color-slate-600)', fontStyle: 'italic', marginBottom: '6px' }}>
+                                        "{rev.doctorRemarks}"
+                                    </div>
+                                    <div style={{ fontSize: '11px', fontWeight: 600, color: rev.resubmittedAt ? 'var(--color-green-700)' : 'var(--color-amber-700)' }}>
+                                        {rev.resubmittedAt ? `Resubmitted on ${new Date(rev.resubmittedAt).toLocaleDateString('en-IN')}` : 'Pending your upload'}
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+                )}
+
                 {/* Details */}
                 <div className="card">
                     <h3 style={{ fontSize: '1rem', marginBottom: '16px' }}>Application Details</h3>
@@ -133,7 +266,7 @@ const ApplicationDetail = () => {
                                 { label: 'Description', value: app.disabilityDescription },
                                 { label: 'Assigned Doctor', value: app.assignedDoctor ? `Dr. ${app.assignedDoctor.name} — ${app.assignedDoctor.specialization}` : 'Pending' },
                                 { label: 'Assessment Date', value: app.assessmentDate ? new Date(app.assessmentDate).toLocaleDateString('en-IN') : 'Not scheduled' },
-                                { label: 'Documents', value: `${app.documents?.length || 0} file(s)` },
+                                { label: 'Uploaded Documents', value: `${app.documents?.length || 0} file(s)` },
                             ].map(({ label, value }) => (
                                 <tr key={label}>
                                     <td style={{ padding: '10px 0', borderBottom: '1px solid var(--border-light)', width: '140px', fontSize: '12px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--color-slate-400)', verticalAlign: 'top', paddingTop: '12px' }}>

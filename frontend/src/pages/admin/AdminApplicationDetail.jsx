@@ -3,14 +3,45 @@ import { useParams, useNavigate } from 'react-router-dom'
 import { applicationService, certificateService } from '../../services/apiServices'
 import api from '../../utils/api'
 import DashboardLayout from '../../layouts/DashboardLayout'
-import { CheckCircle, XCircle, Stethoscope, Calendar, User, AlertCircle, Award } from 'lucide-react'
+import { CheckCircle, XCircle, Stethoscope, Calendar, User, AlertCircle, Award, ShieldAlert, RefreshCw, FileQuestion, History, Clock, Sun, Sunset, Check } from 'lucide-react'
 import { motion } from 'framer-motion'
 import toast from 'react-hot-toast'
 
 const BADGE_MAP = {
     SUBMITTED: 'badge-submitted', UNDER_REVIEW: 'badge-review',
     DOCTOR_ASSIGNED: 'badge-assigned', ASSESSMENT_SCHEDULED: 'badge-scheduled',
-    ASSESSMENT_COMPLETED: 'badge-completed', APPROVED: 'badge-approved', REJECTED: 'badge-rejected',
+    ASSESSMENT_COMPLETED: 'badge-completed', DOCUMENTS_REQUESTED: 'badge-scheduled',
+    DOCTOR_REJECTED: 'badge-rejected', SECONDARY_REVIEW: 'badge-assigned',
+    APPROVED: 'badge-approved', REJECTED: 'badge-rejected',
+}
+
+const TIME_SLOTS = [
+    { id: '09:00', label: '09:00 AM - 10:00 AM', period: 'Morning', hour: 9 },
+    { id: '10:00', label: '10:00 AM - 11:00 AM', period: 'Morning', hour: 10 },
+    { id: '11:00', label: '11:00 AM - 12:00 PM', period: 'Morning', hour: 11 },
+    { id: '12:00', label: '12:00 PM - 01:00 PM', period: 'Afternoon', hour: 12 },
+    { id: '14:00', label: '02:00 PM - 03:00 PM', period: 'Afternoon', hour: 14 },
+    { id: '15:00', label: '03:00 PM - 04:00 PM', period: 'Afternoon', hour: 15 },
+    { id: '16:00', label: '04:00 PM - 05:00 PM', period: 'Afternoon', hour: 16 },
+]
+
+const getFormattedDateStr = (dateObj) => {
+    const year = dateObj.getFullYear()
+    const month = String(dateObj.getMonth() + 1).padStart(2, '0')
+    const day = String(dateObj.getDate()).padStart(2, '0')
+    return `${year}-${month}-${day}`
+}
+
+const getTodayStr = () => getFormattedDateStr(new Date())
+const getTomorrowStr = () => {
+    const d = new Date()
+    d.setDate(d.getDate() + 1)
+    return getFormattedDateStr(d)
+}
+const getInTwoDaysStr = () => {
+    const d = new Date()
+    d.setDate(d.getDate() + 2)
+    return getFormattedDateStr(d)
 }
 
 const AdminApplicationDetail = () => {
@@ -20,13 +51,22 @@ const AdminApplicationDetail = () => {
     const [doctors, setDoctors] = useState([])
     const [loading, setLoading] = useState(true)
     const [actionLoading, setActionLoading] = useState('')
+
+    // Form inputs
     const [selectedDoctor, setSelectedDoctor] = useState('')
-    const [assessmentDate, setAssessmentDate] = useState('')
     const [remarks, setRemarks] = useState('')
     const [certLoading, setCertLoading] = useState(false)
 
+    // Interactive Assessment Scheduling Inputs
+    const todayStr = getTodayStr()
+    const [scheduleDate, setScheduleDate] = useState(getTomorrowStr())
+    const [selectedSlot, setSelectedSlot] = useState(TIME_SLOTS[1])
+
+    // Override inputs
+    const [overrideDoctor, setOverrideDoctor] = useState('')
+    const [overrideRemarks, setOverrideRemarks] = useState('')
+
     useEffect(() => {
-        // Fetch application + doctors in parallel
         Promise.all([
             applicationService.getById(id),
             api.get('/auth/doctors'),
@@ -59,15 +99,42 @@ const AdminApplicationDetail = () => {
         if (!selectedDoctor) { toast.error('Select a doctor'); return }
         action(() => applicationService.assignDoctor(id, { doctorId: selectedDoctor }), 'Doctor assigned')
     }
+
     const handleSchedule = () => {
-        if (!assessmentDate) { toast.error('Select assessment date'); return }
-        action(() => applicationService.schedule(id, { assessmentDate }), 'Assessment scheduled')
+        if (!scheduleDate) { toast.error('Select an assessment date'); return }
+        if (!selectedSlot) { toast.error('Select a time slot'); return }
+
+        // Construct date object
+        const [year, month, day] = scheduleDate.split('-').map(Number)
+        const [slotHour, slotMin] = selectedSlot.id.split(':').map(Number)
+        const chosenDateTime = new Date(year, month - 1, day, slotHour, slotMin)
+
+        // Strict past date/time check
+        if (chosenDateTime.getTime() < Date.now()) {
+            toast.error('Selected assessment date and time slot cannot be in the past')
+            return
+        }
+
+        const isoString = chosenDateTime.toISOString()
+        action(() => applicationService.schedule(id, { assessmentDate: isoString }), 'Assessment scheduled')
     }
+
     const handleApprove = () => action(() => applicationService.approve(id, { remarks }), 'Application approved')
     const handleReject = () => {
         if (!remarks) { toast.error('Please provide rejection remarks'); return }
         action(() => applicationService.reject(id, { remarks }), 'Application rejected')
     }
+
+    // Medical Authority Override Actions
+    const handleAcceptDoctorRejection = () => {
+        action(() => applicationService.acceptRejection(id, { remarks: remarks || 'Doctor rejection accepted by Medical Authority' }), 'Doctor rejection accepted')
+    }
+    const handleOverrideReassign = () => {
+        if (!overrideDoctor) { toast.error('Select a secondary doctor'); return }
+        if (!overrideRemarks.trim()) { toast.error('Mandatory remarks required for override'); return }
+        action(() => applicationService.overrideReassign(id, { doctorId: overrideDoctor, remarks: overrideRemarks.trim() }), 'Medical Authority Override')
+    }
+
     const handleGenerateCert = async () => {
         setCertLoading(true)
         try {
@@ -84,19 +151,47 @@ const AdminApplicationDetail = () => {
     if (!app) return <DashboardLayout pageTitle="Application Review"><div className="alert alert-danger">Application not found</div></DashboardLayout>
 
     const isRejected = app.status === 'REJECTED'
+    const isDoctorRejected = app.status === 'DOCTOR_REJECTED'
     const isApproved = app.status === 'APPROVED'
-    const hasRejectedDocs = app.documents?.some(d => d.status === 'REJECTED')
+    const isSecondaryReview = app.isSecondaryReview || app.status === 'SECONDARY_REVIEW'
+    const isDocsRequested = app.status === 'DOCUMENTS_REQUESTED'
+
     const canReview = app.status === 'SUBMITTED'
     const canAssign = ['SUBMITTED', 'UNDER_REVIEW'].includes(app.status)
-    const canSchedule = app.status === 'DOCTOR_ASSIGNED'
+    const canSchedule = ['DOCTOR_ASSIGNED', 'SECONDARY_REVIEW'].includes(app.status)
     const canApprove = app.status === 'ASSESSMENT_COMPLETED'
     const canGenCert = isApproved
+
+    // Current time helper to disable past time slots if today is selected
+    const currentHour = new Date().getHours()
+    const isTodaySelected = scheduleDate === todayStr
+
+    // Filter available doctors for override — exclude previously assigned doctor
+    const availableOverrideDoctors = doctors.filter((d) => {
+        const assignedId = app.assignedDoctor?._id || app.assignedDoctor
+        const prevDocIds = (app.previousDoctors || []).map((pd) => pd.doctor?._id || pd.doctor)
+        return d._id !== assignedId && !prevDocIds.includes(d._id)
+    })
 
     return (
         <DashboardLayout pageTitle="Application Review" pageSubtitle={`Ref: ${app._id?.slice(-8).toUpperCase()}`}>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 340px', gap: '24px', alignItems: 'flex-start' }}>
                 {/* Left — application info */}
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+
+                    {/* Secondary Review Indicator */}
+                    {isSecondaryReview && (
+                        <div className="card" style={{ background: 'var(--color-blue-50)', borderColor: 'var(--color-blue-200)', borderLeft: '4px solid var(--color-blue-600)' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '6px' }}>
+                                <ShieldAlert size={18} color="var(--color-blue-700)" />
+                                <h3 style={{ fontSize: '14px', color: 'var(--color-blue-900)' }}>Secondary Medical Review Active</h3>
+                            </div>
+                            <p style={{ fontSize: '12.5px', color: 'var(--color-blue-800)', margin: 0 }}>
+                                Medical Authority override exercised. Application reassigned to <strong>Dr. {app.assignedDoctor?.name}</strong> for secondary evaluation.
+                            </p>
+                        </div>
+                    )}
+
                     {/* Header */}
                     <div className="card">
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '12px', marginBottom: '16px' }}>
@@ -116,8 +211,8 @@ const AdminApplicationDetail = () => {
                                 { label: 'Nature', value: app.congenitalOrAcquired || '—' },
                                 { label: 'Date of Birth', value: app.dateOfBirth ? new Date(app.dateOfBirth).toLocaleDateString('en-IN') : '—' },
                                 { label: 'Gender', value: app.gender || '—' },
-                                { label: 'Documents', value: `${app.documents?.length || 0} uploaded` },
-                                { label: 'Submitted', value: new Date(app.createdAt).toLocaleDateString('en-IN') },
+                                { label: 'Assigned Doctor', value: app.assignedDoctor ? `Dr. ${app.assignedDoctor.name}` : 'Pending' },
+                                { label: 'Assessment Date', value: app.assessmentDate ? new Date(app.assessmentDate).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }) : 'Not Scheduled' },
                             ].map(({ label, value }) => (
                                 <div key={label} className="card-inset" style={{ padding: '10px 14px' }}>
                                     <div style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--color-slate-400)', marginBottom: '2px' }}>{label}</div>
@@ -143,24 +238,41 @@ const AdminApplicationDetail = () => {
                                         <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                                             <span style={{ flex: 1, fontSize: '13px', fontWeight: 600, color: 'var(--color-slate-700)' }}>{doc.name}</span>
                                             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                                <span className={`badge ${doc.status === 'APPROVED' ? 'badge-approved' : doc.status === 'REJECTED' ? 'badge-rejected' : 'badge-submitted'}`} style={{ fontSize: '10px', padding: '2px 8px' }}>
-                                                    {doc.status || 'PENDING'}
-                                                </span>
                                                 <a href={doc.url} target="_blank" rel="noreferrer" className="btn btn-ghost btn-sm" style={{ fontSize: '12px', padding: '4px 8px' }}>View</a>
                                             </div>
                                         </div>
-                                        {doc.doctorRemarks && (
-                                            <div style={{ fontSize: '12px', padding: '8px 10px', background: 'var(--color-rose-50)', borderRadius: '4px', color: 'var(--color-rose-700)', borderLeft: '2px solid var(--color-rose-300)' }}>
-                                                <strong>Doctor's Remark:</strong> {doc.doctorRemarks}
-                                            </div>
-                                        )}
                                     </div>
                                 ))}
                             </div>
                         </div>
                     )}
 
-                    {/* Doctor Evaluation — only show for non-rejected */}
+                    {/* Document Revision History */}
+                    {app.documentRevisions?.length > 0 && (
+                        <div className="card">
+                            <h3 style={{ fontSize: '14px', marginBottom: '12px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                <History size={16} color="var(--color-slate-500)" />
+                                Document Request Revisions ({app.documentRevisions.length})
+                            </h3>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                                {app.documentRevisions.map((rev) => (
+                                    <div key={rev.revisionNumber} className="card-inset" style={{ padding: '12px 14px' }}>
+                                        <div style={{ fontSize: '12px', fontWeight: 700, color: 'var(--color-slate-800)', marginBottom: '4px' }}>
+                                            Revision #{rev.revisionNumber} — Requested on {new Date(rev.requestedAt).toLocaleDateString('en-IN')}
+                                        </div>
+                                        <div style={{ fontSize: '13px', color: 'var(--color-slate-600)', fontStyle: 'italic', marginBottom: '6px' }}>
+                                            "{rev.doctorRemarks}"
+                                        </div>
+                                        <div style={{ fontSize: '11px', fontWeight: 600, color: rev.resubmittedAt ? 'var(--color-green-700)' : 'var(--color-amber-700)' }}>
+                                            {rev.resubmittedAt ? `Resubmitted on ${new Date(rev.resubmittedAt).toLocaleDateString('en-IN')}` : 'Pending applicant upload'}
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                    )}
+
+                    {/* Doctor Evaluation */}
                     {!isRejected && app.doctorEvaluation?.disabilityPercentage && (
                         <div className="card" style={{ background: 'var(--color-green-50)', borderColor: 'var(--color-green-200)' }}>
                             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '12px' }}>
@@ -182,21 +294,6 @@ const AdminApplicationDetail = () => {
                             {app.doctorEvaluation.notes && (
                                 <p style={{ marginTop: '10px', fontSize: '13px', color: 'var(--color-green-700)', fontStyle: 'italic' }}>"{app.doctorEvaluation.notes}"</p>
                             )}
-
-                            {/* Supporting Evidence from Doctor */}
-                            {app.doctorEvaluation.supportingDocuments?.length > 0 && (
-                                <div style={{ marginTop: '16px', paddingTop: '16px', borderTop: '1px dashed var(--color-green-200)' }}>
-                                    <h4 style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--color-green-600)', marginBottom: '10px' }}>Supporting Evidence</h4>
-                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                                        {app.doctorEvaluation.supportingDocuments.map((doc, i) => (
-                                            <div key={i} style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '6px 10px', background: 'var(--color-white)', borderRadius: '4px', border: '1px solid var(--color-green-100)' }}>
-                                                <div style={{ flex: 1, fontSize: '12px', fontWeight: 500, color: 'var(--color-slate-600)' }}>{doc.name}</div>
-                                                <a href={doc.url} target="_blank" rel="noreferrer" className="btn btn-ghost btn-sm" style={{ fontSize: '11px', padding: '2px 6px' }}>View</a>
-                                            </div>
-                                        ))}
-                                    </div>
-                                </div>
-                            )}
                         </div>
                     )}
                 </div>
@@ -204,15 +301,94 @@ const AdminApplicationDetail = () => {
                 {/* Right — actions panel */}
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
 
-                    {/* Rejection banner */}
+                    {/* DOCTOR REJECTED — Medical Authority Override Card */}
+                    {isDoctorRejected && (
+                        <div className="card" style={{ background: '#fff5f5', borderColor: '#feb2b2', borderLeft: '4px solid var(--color-danger)' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '10px' }}>
+                                <XCircle size={20} color="var(--color-danger)" />
+                                <h3 style={{ fontSize: '15px', color: 'var(--color-danger)' }}>Doctor Final Reject Escalation</h3>
+                            </div>
+                            <p style={{ fontSize: '13px', color: 'var(--color-slate-700)', lineHeight: 1.5, marginBottom: '12px' }}>
+                                The assigned doctor rejected this application.<br />
+                                <strong>Doctor Remarks:</strong> <em>"{app.doctorRejectionRemarks}"</em>
+                            </p>
+
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', paddingTop: '12px', borderTop: '1px solid #fecaca' }}>
+                                <div style={{ fontSize: '12.5px', fontWeight: 700, color: 'var(--color-slate-800)' }}>
+                                    Medical Authority Action:
+                                </div>
+
+                                {/* Option 1: Accept Rejection */}
+                                <button
+                                    className="btn btn-danger"
+                                    style={{ width: '100%', justifyContent: 'center' }}
+                                    onClick={handleAcceptDoctorRejection}
+                                    disabled={!!actionLoading}
+                                >
+                                    {actionLoading === 'Doctor rejection accepted' ? <span className="spinner spinner-sm" /> : 'Accept Doctor Rejection'}
+                                </button>
+
+                                {/* Option 2: Override & Reassign to Second Doctor */}
+                                <div style={{ background: 'white', padding: '14px', borderRadius: '8px', border: '1px solid #e2e8f0', marginTop: '4px' }}>
+                                    <div style={{ fontSize: '12.5px', fontWeight: 700, color: 'var(--color-slate-800)', marginBottom: '8px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                        <RefreshCw size={14} color="var(--color-blue-600)" /> Exercise Override & Reassign
+                                    </div>
+
+                                    {app.isOverrideApplied || app.overrideCount >= 1 ? (
+                                        <div style={{ fontSize: '12px', color: 'var(--color-danger)', background: '#fff5f5', padding: '8px 10px', borderRadius: '4px' }}>
+                                            <AlertCircle size={14} style={{ display: 'inline', marginRight: '4px' }} />
+                                            Medical Authority override has already been exercised once for this application. Re-assignment is prohibited.
+                                        </div>
+                                    ) : (
+                                        <>
+                                            <div className="form-field" style={{ marginBottom: '10px' }}>
+                                                <label className="form-label" style={{ fontSize: '11px' }}>Select Second Doctor *</label>
+                                                <select className="form-input form-select" style={{ fontSize: '12.5px' }}
+                                                    value={overrideDoctor} onChange={(e) => setOverrideDoctor(e.target.value)}>
+                                                    <option value="">Select doctor for secondary review...</option>
+                                                    {availableOverrideDoctors.map((d) => (
+                                                        <option key={d._id} value={d._id}>Dr. {d.name} — {d.specialization}</option>
+                                                    ))}
+                                                </select>
+                                                <span className="form-hint" style={{ fontSize: '10px' }}>Prevents re-selecting previous doctor</span>
+                                            </div>
+
+                                            <div className="form-field" style={{ marginBottom: '10px' }}>
+                                                <label className="form-label" style={{ fontSize: '11px' }}>Override Justification / Remarks *</label>
+                                                <textarea
+                                                    className="form-input form-textarea"
+                                                    rows={2}
+                                                    placeholder="Enter medical authority remarks for override..."
+                                                    value={overrideRemarks}
+                                                    onChange={(e) => setOverrideRemarks(e.target.value)}
+                                                    style={{ fontSize: '12px' }}
+                                                />
+                                            </div>
+
+                                            <button
+                                                className="btn btn-primary"
+                                                style={{ width: '100%', justifyContent: 'center', background: 'var(--color-blue-700)', borderColor: 'var(--color-blue-800)' }}
+                                                onClick={handleOverrideReassign}
+                                                disabled={!!actionLoading || !overrideDoctor || !overrideRemarks.trim()}
+                                            >
+                                                {actionLoading === 'Medical Authority Override' ? <span className="spinner spinner-sm" /> : 'Reassign for Secondary Review'}
+                                            </button>
+                                        </>
+                                    )}
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* Final Rejection Banner */}
                     {isRejected && (
                         <div className="card" style={{ background: '#fef2f2', borderColor: '#fecaca' }}>
                             <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '10px' }}>
                                 <XCircle size={20} color="var(--color-danger)" />
-                                <h3 style={{ fontSize: '15px', color: 'var(--color-danger)' }}>Application Rejected</h3>
+                                <h3 style={{ fontSize: '15px', color: 'var(--color-danger)' }}>Application Finalized as Rejected</h3>
                             </div>
                             <p style={{ fontSize: '13px', color: 'var(--color-slate-600)', lineHeight: 1.6, margin: 0 }}>
-                                This application has been rejected. No further actions can be taken.
+                                This application has been rejected.
                             </p>
                             {app.adminRemarks && (
                                 <div style={{ marginTop: '12px', padding: '10px 12px', background: 'var(--color-white)', borderRadius: '6px', border: '1px solid #fecaca' }}>
@@ -223,8 +399,8 @@ const AdminApplicationDetail = () => {
                         </div>
                     )}
 
-                    {/* Remarks input — only for non-terminal states */}
-                    {!isRejected && !isApproved && (
+                    {/* Remarks input — for non-terminal states */}
+                    {!isRejected && !isApproved && !isDoctorRejected && (
                         <div className="card">
                             <h3 style={{ fontSize: '14px', marginBottom: '10px' }}>Remarks / Notes</h3>
                             <textarea
@@ -238,7 +414,7 @@ const AdminApplicationDetail = () => {
                     )}
 
                     {/* Doctor assignment */}
-                    {canAssign && (
+                    {canAssign && !isDoctorRejected && (
                         <div className="card">
                             <h3 style={{ fontSize: '14px', marginBottom: '10px' }}>Assign Doctor</h3>
                             <select className="form-input form-select" style={{ marginBottom: '10px' }}
@@ -255,21 +431,151 @@ const AdminApplicationDetail = () => {
                         </div>
                     )}
 
-                    {/* Schedule assessment */}
-                    {canSchedule && (
-                        <div className="card">
-                            <h3 style={{ fontSize: '14px', marginBottom: '10px' }}>Schedule Assessment</h3>
-                            <input type="datetime-local" className="form-input" style={{ marginBottom: '10px' }}
-                                value={assessmentDate} onChange={(e) => setAssessmentDate(e.target.value)} />
-                            <button className="btn btn-primary" style={{ width: '100%', justifyContent: 'center' }}
-                                onClick={handleSchedule} disabled={actionLoading === 'Assessment scheduled'}>
-                                {actionLoading === 'Assessment scheduled' ? <span className="spinner spinner-sm" /> : <><Calendar size={14} /> Schedule</>}
+                    {/* Interactive Assessment Scheduling Card */}
+                    {canSchedule && !isDoctorRejected && (
+                        <div className="card" style={{ border: '1.5px solid var(--color-blue-200)', background: 'linear-gradient(to bottom, #ffffff, #f8fafc)' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '12px' }}>
+                                <Calendar size={18} color="var(--color-blue-700)" />
+                                <h3 style={{ fontSize: '15px', color: 'var(--color-slate-900)' }}>Schedule Assessment</h3>
+                            </div>
+
+                            {/* Pending Doctor Approval Notice */}
+                            {app.revisionCount > 0 && !app.documentsApprovedByDoctor && (
+                                <div style={{ fontSize: '12.5px', color: 'var(--color-amber-900)', background: 'var(--color-amber-50)', padding: '10px 12px', borderRadius: '6px', border: '1px solid var(--color-amber-200)', marginBottom: '14px', display: 'flex', alignItems: 'flex-start', gap: '8px', lineHeight: 1.4 }}>
+                                    <AlertCircle size={16} color="var(--color-amber-700)" style={{ flexShrink: 0, marginTop: '2px' }} />
+                                    <span><strong>Pending Doctor Approval:</strong> Requested documents were resubmitted by the applicant. Dr. {app.assignedDoctor?.name || 'Doctor'} must review and approve the resubmitted documents before the assessment can be scheduled.</span>
+                                </div>
+                            )}
+
+                            {/* Date Picker Section with Quick Date Shortcuts */}
+                            <div style={{ marginBottom: '14px' }}>
+                                <label className="form-label" style={{ fontSize: '12px', marginBottom: '6px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                    <span>Assessment Date *</span>
+                                    <span style={{ fontSize: '10px', color: 'var(--color-slate-400)' }}>Past dates disabled</span>
+                                </label>
+
+                                <input
+                                    type="date"
+                                    className="form-input"
+                                    style={{ marginBottom: '8px', fontSize: '13px' }}
+                                    min={todayStr}
+                                    value={scheduleDate}
+                                    onChange={(e) => setScheduleDate(e.target.value)}
+                                    disabled={app.revisionCount > 0 && !app.documentsApprovedByDoctor}
+                                />
+
+                                {/* Quick Date Chips */}
+                                <div style={{ display: 'flex', gap: '6px' }}>
+                                    {[
+                                        { label: 'Today', val: todayStr },
+                                        { label: 'Tomorrow', val: getTomorrowStr() },
+                                        { label: 'In 2 Days', val: getInTwoDaysStr() },
+                                    ].map((chip) => (
+                                        <button
+                                            key={chip.label}
+                                            type="button"
+                                            onClick={() => setScheduleDate(chip.val)}
+                                            disabled={app.revisionCount > 0 && !app.documentsApprovedByDoctor}
+                                            style={{
+                                                padding: '4px 10px',
+                                                borderRadius: '20px',
+                                                fontSize: '11px',
+                                                fontWeight: 600,
+                                                border: scheduleDate === chip.val ? '1.5px solid var(--color-blue-600)' : '1px solid #cbd5e1',
+                                                background: scheduleDate === chip.val ? 'var(--color-blue-50)' : 'white',
+                                                color: scheduleDate === chip.val ? 'var(--color-blue-700)' : 'var(--color-slate-600)',
+                                                cursor: 'pointer',
+                                            }}
+                                        >
+                                            {chip.label}
+                                        </button>
+                                    ))}
+                                </div>
+                            </div>
+
+                            {/* Time Slot Picker Section */}
+                            <div style={{ marginBottom: '16px' }}>
+                                <label className="form-label" style={{ fontSize: '12px', marginBottom: '6px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                    <Clock size={13} color="var(--color-slate-500)" />
+                                    <span>Select Time Slot *</span>
+                                </label>
+
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                                    {TIME_SLOTS.map((slot) => {
+                                        const isPastSlot = isTodaySelected && slot.hour <= currentHour
+                                        const isSelected = selectedSlot?.id === slot.id
+
+                                        return (
+                                            <button
+                                                key={slot.id}
+                                                type="button"
+                                                onClick={() => !isPastSlot && setSelectedSlot(slot)}
+                                                disabled={isPastSlot || (app.revisionCount > 0 && !app.documentsApprovedByDoctor)}
+                                                style={{
+                                                    display: 'flex',
+                                                    alignItems: 'center',
+                                                    justify: 'space-between',
+                                                    padding: '8px 12px',
+                                                    borderRadius: '6px',
+                                                    fontSize: '12px',
+                                                    fontWeight: 600,
+                                                    textAlign: 'left',
+                                                    border: isSelected ? '1.5px solid var(--color-blue-600)' : '1px solid #e2e8f0',
+                                                    background: isSelected ? 'var(--color-blue-50)' : isPastSlot ? '#f1f5f9' : 'white',
+                                                    color: isPastSlot ? 'var(--color-slate-400)' : isSelected ? 'var(--color-blue-800)' : 'var(--color-slate-700)',
+                                                    cursor: isPastSlot ? 'not-allowed' : 'pointer',
+                                                    transition: 'all 0.15s ease',
+                                                }}
+                                            >
+                                                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                                    {slot.period === 'Morning' ? <Sun size={13} color={isSelected ? 'var(--color-amber-600)' : 'var(--color-slate-400)'} /> : <Sunset size={13} color={isSelected ? 'var(--color-blue-600)' : 'var(--color-slate-400)'} />}
+                                                    <span>{slot.label}</span>
+                                                </div>
+                                                {isPastSlot ? (
+                                                    <span style={{ fontSize: '10px', color: 'var(--color-slate-400)', fontWeight: 500 }}>Time Passed</span>
+                                                ) : isSelected ? (
+                                                    <Check size={14} color="var(--color-blue-700)" />
+                                                ) : null}
+                                            </button>
+                                        )
+                                    })}
+                                </div>
+                            </div>
+
+                            {/* Summary Confirmation Badge */}
+                            {scheduleDate && selectedSlot && (
+                                <div style={{ background: 'var(--color-green-50)', borderColor: 'var(--color-green-200)', border: '1px solid', borderRadius: '8px', padding: '10px 12px', marginBottom: '14px' }}>
+                                    <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--color-green-800)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '2px' }}>
+                                        Selected Schedule Preview
+                                    </div>
+                                    <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--color-green-900)' }}>
+                                        📅 {new Date(scheduleDate + 'T00:00:00').toLocaleDateString('en-IN', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}
+                                    </div>
+                                    <div style={{ fontSize: '12px', color: 'var(--color-green-700)', marginTop: '2px' }}>
+                                        ⏰ Time Slot: <strong>{selectedSlot.label}</strong>
+                                    </div>
+                                    {app.assignedDoctor && (
+                                        <div style={{ fontSize: '11.5px', color: 'var(--color-green-800)', marginTop: '2px' }}>
+                                            👨‍⚕️ Doctor: <strong>Dr. {app.assignedDoctor.name}</strong>
+                                        </div>
+                                    )}
+                                </div>
+                            )}
+
+                            {/* Confirm Schedule Button */}
+                            <button
+                                className="btn btn-primary"
+                                style={{ width: '100%', justifyContent: 'center' }}
+                                onClick={handleSchedule}
+                                disabled={actionLoading === 'Assessment scheduled' || !scheduleDate || !selectedSlot || (app.revisionCount > 0 && !app.documentsApprovedByDoctor)}
+                            >
+                                {actionLoading === 'Assessment scheduled' ? <span className="spinner spinner-sm" /> : <><Calendar size={14} /> Confirm Assessment Schedule</>}
                             </button>
                         </div>
                     )}
 
-                    {/* Approve/Reject — only for non-terminal states */}
-                    {(canReview || canApprove) && (
+                    {/* Approve/Reject — for non-terminal states */}
+                    {(canReview || canApprove) && !isDoctorRejected && (
                         <div className="card">
                             <h3 style={{ fontSize: '14px', marginBottom: '10px' }}>Final Decision</h3>
                             {canReview && (
@@ -279,28 +585,21 @@ const AdminApplicationDetail = () => {
                                 </button>
                             )}
                             {canApprove && (
-                                <>
-                                    <button className="btn btn-primary" style={{ width: '100%', justifyContent: 'center', marginBottom: '8px', background: 'var(--color-green-700)', opacity: hasRejectedDocs ? 0.5 : 1 }}
-                                        onClick={handleApprove} disabled={!!actionLoading || hasRejectedDocs}>
-                                        {actionLoading === 'Application approved' ? <span className="spinner spinner-sm" /> : <><CheckCircle size={14} /> Approve</>}
-                                    </button>
-                                    {hasRejectedDocs && (
-                                        <div style={{ fontSize: '11px', color: 'var(--color-rose-600)', marginBottom: '8px', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                                            <AlertCircle size={12} /> Cannot approve — one or more documents were rejected by the doctor.
-                                        </div>
-                                    )}
-                                </>
+                                <button className="btn btn-primary" style={{ width: '100%', justifyContent: 'center', marginBottom: '8px', background: 'var(--color-green-700)' }}
+                                    onClick={handleApprove} disabled={!!actionLoading}>
+                                    {actionLoading === 'Application approved' ? <span className="spinner spinner-sm" /> : <><CheckCircle size={14} /> Approve Application</>}
+                                </button>
                             )}
                             {!['APPROVED', 'REJECTED'].includes(app.status) && (
                                 <button className="btn btn-danger" style={{ width: '100%', justifyContent: 'center' }}
                                     onClick={handleReject} disabled={!!actionLoading}>
-                                    {actionLoading === 'Application rejected' ? <span className="spinner spinner-sm" /> : <><XCircle size={14} /> Reject</>}
+                                    {actionLoading === 'Application rejected' ? <span className="spinner spinner-sm" /> : <><XCircle size={14} /> Reject Application</>}
                                 </button>
                             )}
                         </div>
                     )}
 
-                    {/* Generate certificate — only for approved */}
+                    {/* Generate certificate — for approved */}
                     {canGenCert && (
                         <div className="card" style={{ background: 'var(--color-green-50)', borderColor: 'var(--color-green-200)' }}>
                             <h3 style={{ fontSize: '14px', color: 'var(--color-green-800)', marginBottom: '8px' }}>

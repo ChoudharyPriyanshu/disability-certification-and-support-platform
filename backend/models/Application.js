@@ -69,11 +69,70 @@ const applicationSchema = new mongoose.Schema(
                 'DOCTOR_ASSIGNED',
                 'ASSESSMENT_SCHEDULED',
                 'ASSESSMENT_COMPLETED',
+                'DOCUMENTS_REQUESTED',
+                'DOCTOR_REJECTED',
+                'SECONDARY_REVIEW',
                 'APPROVED',
                 'REJECTED',
             ],
             default: 'SUBMITTED',
         },
+        previousStatus: String,
+        documentsApprovedByDoctor: {
+            type: Boolean,
+            default: false,
+        },
+
+        // Document Revisions History
+        revisionCount: {
+            type: Number,
+            default: 0,
+        },
+        documentRevisions: [
+            {
+                revisionNumber: { type: Number, required: true },
+                requestedBy: {
+                    type: mongoose.Schema.Types.ObjectId,
+                    ref: 'Doctor',
+                },
+                doctorRemarks: { type: String, default: '' },
+                requestedAt: { type: Date, default: Date.now },
+                resubmittedAt: Date,
+                documentsSnapshot: [
+                    {
+                        name: { type: String },
+                        url: { type: String },
+                        type: { type: String },
+                        uploadedAt: { type: Date },
+                    },
+                ],
+            },
+        ],
+
+        // Secondary Review & Medical Authority Override
+        isSecondaryReview: {
+            type: Boolean,
+            default: false,
+        },
+        isOverrideApplied: {
+            type: Boolean,
+            default: false,
+        },
+        overrideCount: {
+            type: Number,
+            default: 0,
+        },
+        doctorRejectionRemarks: String,
+        previousDoctors: [
+            {
+                doctor: {
+                    type: mongoose.Schema.Types.ObjectId,
+                    ref: 'Doctor',
+                },
+                rejectedAt: { type: Date, default: Date.now },
+                remarks: String,
+            },
+        ],
 
         // Doctor assignment
         assignedDoctor: {

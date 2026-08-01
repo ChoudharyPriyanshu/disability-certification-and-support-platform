@@ -5,6 +5,7 @@ const {
     getCaseDetail,
     submitEvaluation,
     verifyDocument,
+    submitDoctorDecision,
 } = require('../controllers/doctorController');
 const { protect, authorize } = require('../middleware/auth');
 const upload = require('../middleware/upload');
@@ -15,6 +16,7 @@ router.use(protect, authorize('DOCTOR'));
 router.get('/cases', getAssignedCases);
 router.get('/cases/:id', getCaseDetail);
 router.put('/cases/:id/evaluate', upload.array('evidence', 5), submitEvaluation);
+router.post('/cases/:id/decision', submitDoctorDecision);
 router.put('/cases/:id/documents/:docId/verify', verifyDocument);
 
 module.exports = router;
