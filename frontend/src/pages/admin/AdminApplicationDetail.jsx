@@ -161,14 +161,15 @@ const AdminApplicationDetail = () => {
     const isSecondaryReview = app.isSecondaryReview || app.status === 'SECONDARY_REVIEW'
     const isDocsRequested = app.status === 'DOCUMENTS_REQUESTED'
 
+    const isReceivedStage = ['SUBMITTED', 'UNDER_REVIEW'].includes(app.status)
     const isDocApprovedByDoctor = app.documentsApprovedByDoctor === true
     const isAssignedDoctorStage = ['DOCTOR_ASSIGNED', 'SECONDARY_REVIEW'].includes(app.status)
 
     const canReview = app.status === 'SUBMITTED'
-    const canAssign = ['SUBMITTED', 'UNDER_REVIEW'].includes(app.status)
+    const canAssign = isReceivedStage
     const canSchedule = isAssignedDoctorStage && isDocApprovedByDoctor
     const canApprove = isDoctorApproved
-    const canReject = !['APPROVED', 'REJECTED'].includes(app.status)
+    const canReject = (isReceivedStage && !app.assignedDoctor) || isDoctorApproved
     const canGenCert = isApproved
 
     // Current time helper to disable past time slots if today is selected
