@@ -64,6 +64,7 @@ const applicationSchema = new mongoose.Schema(
         status: {
             type: String,
             enum: [
+                'DRAFT',
                 'SUBMITTED',
                 'UNDER_REVIEW',
                 'DOCTOR_ASSIGNED',

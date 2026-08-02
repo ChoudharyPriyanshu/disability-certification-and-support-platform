@@ -2,9 +2,11 @@ import { useState, useEffect } from 'react'
 import { Link } from 'react-router-dom'
 import { applicationService } from '../../services/apiServices'
 import DashboardLayout from '../../layouts/DashboardLayout'
-import { ChevronRight, Clock, CheckCircle, XCircle, Search } from 'lucide-react'
+import { Trash2, Edit3, ChevronRight, Search } from 'lucide-react'
+import toast from 'react-hot-toast'
 
 const STATUS_CONFIG = {
+    DRAFT: { text: 'Draft', cls: 'badge-secondary', icon: '✎' },
     SUBMITTED: { text: 'Submitted', cls: 'badge-submitted', icon: '○' },
     UNDER_REVIEW: { text: 'Under Review', cls: 'badge-review', icon: '◐' },
     DOCTOR_ASSIGNED: { text: 'Doctor Assigned', cls: 'badge-assigned', icon: '◑' },
@@ -23,12 +25,32 @@ const MyApplications = () => {
     const [loading, setLoading] = useState(true)
     const [filter, setFilter] = useState('ALL')
 
-    useEffect(() => {
+    const fetchApplications = () => {
+        setLoading(true)
         applicationService.getMyApplications()
             .then((res) => setApplications(res.data.data || []))
             .catch(console.error)
             .finally(() => setLoading(false))
+    }
+
+    useEffect(() => {
+        fetchApplications()
     }, [])
+
+    const handleDeleteDraft = async (e, id) => {
+        e.preventDefault()
+        e.stopPropagation()
+        if (!window.confirm('Are you sure you want to delete this draft application?')) return
+        try {
+            await applicationService.deleteDraft(id)
+            toast.success('Draft application deleted')
+            fetchApplications()
+        } catch (err) {
+            toast.error(err.response?.data?.message || 'Failed to delete draft')
+        }
+    }
+
+    const hasActiveSubmittedApp = applications.some((a) => a.status !== 'DRAFT' && a.status !== 'APPROVED' && a.status !== 'REJECTED')
 
     const filtered = filter === 'ALL'
         ? applications
@@ -40,7 +62,7 @@ const MyApplications = () => {
                 {/* Header + New Application */}
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
                     <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                        {['ALL', 'SUBMITTED', 'DOCUMENTS_REQUESTED', 'APPROVED', 'REJECTED'].map((f) => (
+                        {['ALL', 'DRAFT', 'SUBMITTED', 'DOCUMENTS_REQUESTED', 'APPROVED', 'REJECTED'].map((f) => (
                             <button
                                 key={f}
                                 onClick={() => setFilter(f)}
@@ -59,7 +81,18 @@ const MyApplications = () => {
                             </button>
                         ))}
                     </div>
-                    <Link to="/apply" className="btn btn-primary btn-sm">New Application</Link>
+                    {hasActiveSubmittedApp ? (
+                        <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => toast.error('You already have an active application in progress. You cannot submit a duplicate application.')}
+                            style={{ opacity: 0.7 }}
+                        >
+                            Active Application Exists
+                        </button>
+                    ) : (
+                        <Link to="/apply" className="btn btn-primary btn-sm">New Application</Link>
+                    )}
                 </div>
 
                 {loading ? (
@@ -108,6 +141,22 @@ const MyApplications = () => {
                                                 <ChevronRight size={16} color="var(--color-slate-400)" />
                                             </div>
                                         </div>
+
+                                        {app.status === 'DRAFT' && (
+                                            <div style={{ marginTop: '14px', display: 'flex', gap: '10px' }} onClick={(e) => e.stopPropagation()}>
+                                                <Link to={`/apply?draftId=${app._id}`} className="btn btn-secondary btn-sm" style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                                                    <Edit3 size={13} /> Edit Draft
+                                                </Link>
+                                                <button
+                                                    type="button"
+                                                    className="btn btn-secondary btn-sm"
+                                                    onClick={(e) => handleDeleteDraft(e, app._id)}
+                                                    style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: 'var(--color-danger)', borderColor: '#fecaca', background: '#fef2f2' }}
+                                                >
+                                                    <Trash2 size={13} /> Delete Draft
+                                                </button>
+                                            </div>
+                                        )}
 
                                         {/* Mini timeline */}
                                         <div style={{ marginTop: '14px', display: 'flex', alignItems: 'center', gap: '4px', overflow: 'hidden' }}>

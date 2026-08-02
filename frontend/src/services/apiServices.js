@@ -13,6 +13,13 @@ export const applicationService = {
     submit: (data) => api.post('/applications', data, {
         headers: { 'Content-Type': 'multipart/form-data' },
     }),
+    saveDraft: (data) => api.post('/applications/draft', data, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+    }),
+    deleteDraft: (id) => api.delete(`/applications/${id}/draft`),
+    submitDraft: (id, data) => api.post(`/applications/${id}/submit-draft`, data, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+    }),
     getMyApplications: () => api.get('/applications/my'),
     getById: (id) => api.get(`/applications/${id}`),
     getHistory: (id) => api.get(`/applications/${id}/history`),

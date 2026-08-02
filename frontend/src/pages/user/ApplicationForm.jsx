@@ -1,8 +1,9 @@
 import { useState, useEffect } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { applicationService, authService } from '../../services/apiServices'
+import { useAuth } from '../../context/AuthContext'
 import DashboardLayout from '../../layouts/DashboardLayout'
-import { AlertCircle, Upload, X, FileText, CheckCircle2, UserCheck } from 'lucide-react'
+import { AlertCircle, Upload, X, FileText, CheckCircle2, UserCheck, Save, Bookmark } from 'lucide-react'
 import { motion, AnimatePresence } from 'framer-motion'
 import toast from 'react-hot-toast'
 import { getMaxDobStr, getMinDobStr, validateDateOfBirth } from '../../utils/validators'
@@ -14,41 +15,125 @@ const DISABILITY_TYPES = [
     'Intellectual', 'Mental Illness', 'Multiple Disabilities', 'Other',
 ]
 
+const formatDateForInput = (dStr) => {
+    if (!dStr) return ''
+    if (typeof dStr === 'string' && dStr.match(/^\d{4}-\d{2}-\d{2}/)) {
+        return dStr.split('T')[0]
+    }
+    try {
+        const d = new Date(dStr)
+        if (isNaN(d.getTime())) return ''
+        const year = d.getFullYear()
+        const month = String(d.getMonth() + 1).padStart(2, '0')
+        const day = String(d.getDate()).padStart(2, '0')
+        return `${year}-${month}-${day}`
+    } catch {
+        return ''
+    }
+}
+
 const ApplicationForm = () => {
+    const { user: authUser, updateUser } = useAuth()
+    const [searchParams] = useSearchParams()
+    const urlDraftId = searchParams.get('draftId')
+    const [draftId, setDraftId] = useState(urlDraftId || null)
+    const [activeApp, setActiveApp] = useState(null)
     const [step, setStep] = useState(0)
     const [files, setFiles] = useState([])
     const [loading, setLoading] = useState(false)
+    const [savingDraft, setSavingDraft] = useState(false)
     const [error, setError] = useState('')
     const [declarationAccepted, setDeclarationAccepted] = useState(false)
-    const [form, setForm] = useState({
-        applicantName: '', dateOfBirth: '', gender: '', address: '', phone: '',
-        disabilityType: '', disabilityDescription: '', congenitalOrAcquired: '',
-    })
+    const [form, setForm] = useState(() => ({
+        applicantName: authUser?.name || '',
+        dateOfBirth: formatDateForInput(authUser?.dateOfBirth),
+        gender: authUser?.gender || '',
+        address: authUser?.address || '',
+        phone: authUser?.phone || '',
+        disabilityType: '',
+        disabilityDescription: '',
+        congenitalOrAcquired: '',
+    }))
     const navigate = useNavigate()
 
-    // Auto-fetch profile details on component load
+    // Auto-fetch profile & draft/active app details on component load
     useEffect(() => {
-        const fetchProfile = async () => {
+        const initForm = async () => {
             try {
-                const res = await authService.getProfile()
-                const u = res.data?.data
-                if (u) {
-                    setForm((prev) => ({
-                        ...prev,
-                        applicantName: prev.applicantName || u.name || '',
-                        dateOfBirth: prev.dateOfBirth || (u.dateOfBirth ? new Date(u.dateOfBirth).toISOString().split('T')[0] : ''),
-                        gender: prev.gender || u.gender || '',
-                        address: prev.address || u.address || '',
-                        phone: prev.phone || u.phone || '',
-                    }))
-                    toast.success('Profile details auto-fetched from your account', { id: 'profile-autofetch' })
+                // 1. Fetch profile first
+                let userProfile = authUser || {}
+                try {
+                    const res = await authService.getProfile()
+                    if (res.data?.data) {
+                        userProfile = res.data.data
+                    }
+                } catch (pErr) {
+                    console.error('Error fetching profile:', pErr)
+                }
+
+                // 2. Fetch user applications independently
+                let myApps = []
+                try {
+                    const myAppsRes = await applicationService.getMyApplications()
+                    myApps = myAppsRes.data?.data || []
+                } catch (appsErr) {
+                    console.error('Error fetching my applications:', appsErr)
+                }
+                
+                const existingActive = myApps.find((a) => a.status !== 'DRAFT' && a.status !== 'APPROVED' && a.status !== 'REJECTED')
+                if (existingActive) {
+                    setActiveApp(existingActive)
+                }
+
+                let draftData = null
+                // ONLY load draft data if user explicitly passed draftId in URL query param
+                if (urlDraftId) {
+                    try {
+                        const draftRes = await applicationService.getById(urlDraftId)
+                        if (draftRes.data?.data?.status === 'DRAFT') {
+                            draftData = draftRes.data.data
+                            setDraftId(urlDraftId)
+                            toast.success('Loaded saved draft details', { id: 'draft-loaded' })
+                        }
+                    } catch (err) {
+                        console.error('Error fetching draft:', err)
+                    }
+                }
+
+                // 3. Extract fallback details across all sources (profile, auth context, existing apps, draft)
+                const latestApp = myApps.find((a) => a.applicantName || a.phone || a.address || a.dateOfBirth) || myApps[0]
+
+                const fetchedName = draftData?.applicantName || userProfile.name || authUser?.name || latestApp?.applicantName || ''
+                const fetchedDob = formatDateForInput(draftData?.dateOfBirth || userProfile.dateOfBirth || authUser?.dateOfBirth || latestApp?.dateOfBirth)
+                const fetchedGender = draftData?.gender || userProfile.gender || authUser?.gender || latestApp?.gender || ''
+                const fetchedAddress = draftData?.address || userProfile.address || authUser?.address || latestApp?.address || ''
+                const fetchedPhone = draftData?.phone || userProfile.phone || authUser?.phone || latestApp?.phone || ''
+
+                setForm((prev) => ({
+                    ...prev,
+                    applicantName: prev.applicantName || fetchedName,
+                    dateOfBirth: prev.dateOfBirth || fetchedDob,
+                    gender: prev.gender || fetchedGender,
+                    address: prev.address || fetchedAddress,
+                    phone: prev.phone || fetchedPhone,
+                    disabilityType: prev.disabilityType || draftData?.disabilityType || '',
+                    disabilityDescription: prev.disabilityDescription || draftData?.disabilityDescription || '',
+                    congenitalOrAcquired: prev.congenitalOrAcquired || draftData?.congenitalOrAcquired || '',
+                }))
+
+                if (userProfile && (userProfile.phone || userProfile.address || userProfile.dateOfBirth || userProfile.gender)) {
+                    updateUser(userProfile)
+                }
+
+                if (!draftData && (fetchedName || fetchedPhone || fetchedAddress || fetchedDob)) {
+                    toast.success('Personal details auto-fetched from your account profile', { id: 'profile-autofetch' })
                 }
             } catch (err) {
-                console.error('Error fetching profile for application:', err)
+                console.error('Error initializing form:', err)
             }
         }
-        fetchProfile()
-    }, [])
+        initForm()
+    }, [urlDraftId, authUser])
 
     const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }))
 
@@ -71,6 +156,28 @@ const ApplicationForm = () => {
         setStep((s) => Math.min(s + 1, STEPS.length - 1))
     }
 
+    const handleSaveDraft = async () => {
+        setSavingDraft(true)
+        setError('')
+        try {
+            const formData = new FormData()
+            if (draftId) formData.append('draftId', draftId)
+            Object.entries(form).forEach(([k, v]) => { if (v) formData.append(k, v) })
+            files.forEach((f) => formData.append('documents', f))
+
+            const res = await applicationService.saveDraft(formData)
+            if (res.data?.data?._id) {
+                setDraftId(res.data.data._id)
+            }
+            toast.success('Draft application saved successfully')
+            navigate('/my-applications')
+        } catch (err) {
+            setError(err.response?.data?.message || 'Failed to save draft.')
+        } finally {
+            setSavingDraft(false)
+        }
+    }
+
     const handleSubmit = async () => {
         if (!declarationAccepted) {
             setError('You must accept the self-declaration to submit your application.')
@@ -82,6 +189,7 @@ const ApplicationForm = () => {
         setError('')
         try {
             const formData = new FormData()
+            if (draftId) formData.append('draftId', draftId)
             Object.entries(form).forEach(([k, v]) => { if (v) formData.append(k, v) })
             files.forEach((f) => formData.append('documents', f))
 
@@ -96,8 +204,28 @@ const ApplicationForm = () => {
     }
 
     return (
-        <DashboardLayout pageTitle="Apply for Certificate" pageSubtitle="Disability certificate application">
+        <DashboardLayout pageTitle={draftId ? "Edit Application Draft" : "Apply for Certificate"} pageSubtitle="Disability certificate application">
             <div style={{ maxWidth: '680px' }}>
+                {/* Active Application Warning Banner */}
+                {activeApp && (
+                    <div className="card" style={{ marginBottom: '20px', background: 'var(--color-amber-50)', borderColor: 'var(--color-amber-200)', borderLeft: '4px solid var(--color-amber-600)' }}>
+                        <div style={{ display: 'flex', alignItems: 'flex-start', gap: '12px' }}>
+                            <AlertCircle size={20} color="var(--color-amber-700)" style={{ flexShrink: 0, marginTop: '2px' }} />
+                            <div>
+                                <h3 style={{ fontSize: '14.5px', fontWeight: 700, color: 'var(--color-amber-900)', margin: 0 }}>
+                                    Duplicate Application Blocked: Active Application Exists
+                                </h3>
+                                <p style={{ fontSize: '13px', color: 'var(--color-amber-800)', margin: '4px 0 10px 0', lineHeight: 1.5 }}>
+                                    You already have an active application (<strong>Ref: #{activeApp._id.slice(-8).toUpperCase()}</strong>) currently in status <strong>{activeApp.status.replace(/_/g, ' ')}</strong>. You cannot submit a duplicate application while an existing application is in progress.
+                                </p>
+                                <button type="button" className="btn btn-secondary btn-sm" onClick={() => navigate('/my-applications')}>
+                                    View Active Application
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                )}
+
                 {/* Step indicator */}
                 <div className="card" style={{ marginBottom: '24px', padding: '20px 24px' }}>
                     <div className="step-container">
@@ -344,20 +472,29 @@ const ApplicationForm = () => {
                                 </div>
                             )}
 
-                            {/* Navigation */}
-                            <div style={{ display: 'flex', gap: '12px', marginTop: '28px', paddingTop: '20px', borderTop: '1px solid var(--border-light)' }}>
+                            {/* Navigation & Save Draft Buttons */}
+                            <div style={{ display: 'flex', gap: '12px', marginTop: '28px', paddingTop: '20px', borderTop: '1px solid var(--border-light)', flexWrap: 'wrap', alignItems: 'center' }}>
                                 {step > 0 && (
                                     <button type="button" className="btn btn-secondary" onClick={() => setStep((s) => s - 1)}>
                                         Back
                                     </button>
                                 )}
+                                <button
+                                    type="button"
+                                    className="btn btn-secondary"
+                                    onClick={handleSaveDraft}
+                                    disabled={savingDraft || loading || !!activeApp}
+                                    style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+                                >
+                                    <Save size={15} /> {savingDraft ? 'Saving Draft...' : 'Save Draft'}
+                                </button>
                                 <div style={{ flex: 1 }} />
                                 {step < STEPS.length - 1 ? (
-                                    <button type="button" className="btn btn-primary" onClick={nextStep}>
+                                    <button type="button" className="btn btn-primary" onClick={nextStep} disabled={!!activeApp}>
                                         Continue
                                     </button>
                                 ) : (
-                                    <button type="button" className="btn btn-primary" onClick={handleSubmit} disabled={loading || !declarationAccepted}>
+                                    <button type="button" className="btn btn-primary" onClick={handleSubmit} disabled={loading || !declarationAccepted || !!activeApp}>
                                         {loading ? <span className="spinner spinner-sm" /> : 'Submit Application'}
                                     </button>
                                 )}

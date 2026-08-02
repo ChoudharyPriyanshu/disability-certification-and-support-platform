@@ -1,5 +1,16 @@
-const Application = require('../models/Application');
-const Doctor = require('../models/Doctor');
+const ACTIVE_STATUSES = [
+    'DRAFT',
+    'SUBMITTED',
+    'UNDER_REVIEW',
+    'DOCTOR_ASSIGNED',
+    'ASSESSMENT_SCHEDULED',
+    'ASSESSMENT_COMPLETED',
+    'EVALUATION_SUBMITTED',
+    'DOCTOR_APPROVED',
+    'DOCUMENTS_REQUESTED',
+    'DOCTOR_REJECTED',
+    'SECONDARY_REVIEW',
+];
 
 /**
  * @desc    Submit new application
@@ -9,6 +20,7 @@ const Doctor = require('../models/Doctor');
 const submitApplication = async (req, res, next) => {
     try {
         const {
+            draftId,
             disabilityType,
             disabilityDescription,
             congenitalOrAcquired,
@@ -18,6 +30,20 @@ const submitApplication = async (req, res, next) => {
             address,
             phone,
         } = req.body;
+
+        // Check for existing active non-draft application
+        const existingActive = await Application.findOne({
+            applicant: req.user._id,
+            status: { $in: ACTIVE_STATUSES.filter((s) => s !== 'DRAFT') },
+            _id: { $ne: draftId },
+        });
+
+        if (existingActive) {
+            return res.status(400).json({
+                success: false,
+                message: `Cannot submit duplicate active application — you already have an active application in progress (Ref: ${existingActive._id.toString().slice(-8).toUpperCase()}, Status: ${existingActive.status.replace(/_/g, ' ')}).`,
+            });
+        }
 
         // Validate Date of Birth on application submission
         const targetDob = dateOfBirth || req.user.dateOfBirth;
@@ -37,42 +63,280 @@ const submitApplication = async (req, res, next) => {
             }
         }
 
-        const application = await Application.create({
-            applicant: req.user._id,
-            applicantName: applicantName || req.user.name,
-            dateOfBirth: dateOfBirth || req.user.dateOfBirth,
-            gender: gender || req.user.gender,
-            address: address || req.user.address,
-            phone: phone || req.user.phone,
-            disabilityType,
-            disabilityDescription,
-            congenitalOrAcquired,
-            status: 'SUBMITTED',
-            statusHistory: [
-                {
-                    status: 'SUBMITTED',
-                    changedAt: new Date(),
-                    timestamp: new Date(),
-                    changedBy: req.user._id,
-                    changedByRole: 'PWD_USER',
-                    changedByModel: 'User',
-                    remarks: 'Application submitted',
-                },
-            ],
-        });
+        let application;
+
+        // If converting from draft
+        if (draftId) {
+            application = await Application.findOne({ _id: draftId, applicant: req.user._id, status: 'DRAFT' });
+        }
+
+        if (!application) {
+            // Find existing draft if any
+            application = await Application.findOne({ applicant: req.user._id, status: 'DRAFT' });
+        }
+
+        if (application) {
+            application.applicantName = applicantName || req.user.name;
+            application.dateOfBirth = dateOfBirth || req.user.dateOfBirth;
+            application.gender = gender || req.user.gender;
+            application.address = address || req.user.address;
+            application.phone = phone || req.user.phone;
+            application.disabilityType = disabilityType || application.disabilityType;
+            application.disabilityDescription = disabilityDescription || application.disabilityDescription;
+            application.congenitalOrAcquired = congenitalOrAcquired || application.congenitalOrAcquired;
+            application.status = 'SUBMITTED';
+            application.statusHistory.push({
+                status: 'SUBMITTED',
+                changedAt: new Date(),
+                timestamp: new Date(),
+                changedBy: req.user._id,
+                changedByRole: 'PWD_USER',
+                changedByModel: 'User',
+                remarks: 'Application submitted',
+            });
+        } else {
+            application = new Application({
+                applicant: req.user._id,
+                applicantName: applicantName || req.user.name,
+                dateOfBirth: dateOfBirth || req.user.dateOfBirth,
+                gender: gender || req.user.gender,
+                address: address || req.user.address,
+                phone: phone || req.user.phone,
+                disabilityType,
+                disabilityDescription,
+                congenitalOrAcquired,
+                status: 'SUBMITTED',
+                statusHistory: [
+                    {
+                        status: 'SUBMITTED',
+                        changedAt: new Date(),
+                        timestamp: new Date(),
+                        changedBy: req.user._id,
+                        changedByRole: 'PWD_USER',
+                        changedByModel: 'User',
+                        remarks: 'Application submitted',
+                    },
+                ],
+            });
+        }
 
         // Handle document uploads if files were attached
         if (req.files && req.files.length > 0) {
-            application.documents = req.files.map((file) => ({
+            const newDocs = req.files.map((file) => ({
                 name: file.originalname,
                 url: `/uploads/${req.user._id}/${file.filename}`,
                 type: req.body.documentType || 'other',
             }));
-            await application.save();
+            application.documents.push(...newDocs);
         }
+
+        await application.save();
 
         res.status(201).json({
             success: true,
+            data: application,
+        });
+    } catch (error) {
+        next(error);
+    }
+};
+
+/**
+ * @desc    Save or update draft application
+ * @route   POST /api/applications/draft
+ * @access  Private (PwD User)
+ */
+const saveDraft = async (req, res, next) => {
+    try {
+        const {
+            draftId,
+            disabilityType,
+            disabilityDescription,
+            congenitalOrAcquired,
+            applicantName,
+            dateOfBirth,
+            gender,
+            address,
+            phone,
+        } = req.body;
+
+        // Check if user has an active non-draft application
+        const existingSubmitted = await Application.findOne({
+            applicant: req.user._id,
+            status: { $in: ACTIVE_STATUSES.filter((s) => s !== 'DRAFT') },
+        });
+
+        if (existingSubmitted) {
+            return res.status(400).json({
+                success: false,
+                message: `Cannot create draft — you already have an active application in progress (Ref: ${existingSubmitted._id.toString().slice(-8).toUpperCase()}).`,
+            });
+        }
+
+        let application;
+
+        if (draftId) {
+            application = await Application.findOne({ _id: draftId, applicant: req.user._id, status: 'DRAFT' });
+        }
+
+        if (!application) {
+            application = await Application.findOne({ applicant: req.user._id, status: 'DRAFT' });
+        }
+
+        if (application) {
+            if (disabilityType) application.disabilityType = disabilityType;
+            if (disabilityDescription) application.disabilityDescription = disabilityDescription;
+            if (congenitalOrAcquired) application.congenitalOrAcquired = congenitalOrAcquired;
+            if (applicantName) application.applicantName = applicantName;
+            if (dateOfBirth) application.dateOfBirth = dateOfBirth;
+            if (gender) application.gender = gender;
+            if (address) application.address = address;
+            if (phone) application.phone = phone;
+        } else {
+            application = new Application({
+                applicant: req.user._id,
+                applicantName: applicantName || req.user.name,
+                dateOfBirth: dateOfBirth || req.user.dateOfBirth,
+                gender: gender || req.user.gender,
+                address: address || req.user.address,
+                phone: phone || req.user.phone,
+                disabilityType: disabilityType || 'Other',
+                disabilityDescription: disabilityDescription || 'Draft application',
+                congenitalOrAcquired,
+                status: 'DRAFT',
+            });
+        }
+
+        if (req.files && req.files.length > 0) {
+            const newDocs = req.files.map((file) => ({
+                name: file.originalname,
+                url: `/uploads/${req.user._id}/${file.filename}`,
+                type: req.body.documentType || 'other',
+            }));
+            application.documents.push(...newDocs);
+        }
+
+        await application.save();
+
+        res.status(200).json({
+            success: true,
+            message: 'Draft saved successfully',
+            data: application,
+        });
+    } catch (error) {
+        next(error);
+    }
+};
+
+/**
+ * @desc    Delete draft application
+ * @route   DELETE /api/applications/:id/draft
+ * @access  Private (PwD User)
+ */
+const deleteDraft = async (req, res, next) => {
+    try {
+        const application = await Application.findOne({ _id: req.params.id, applicant: req.user._id });
+
+        if (!application) {
+            return res.status(404).json({
+                success: false,
+                message: 'Draft application not found',
+            });
+        }
+
+        if (application.status !== 'DRAFT') {
+            return res.status(400).json({
+                success: false,
+                message: 'Only draft applications can be deleted',
+            });
+        }
+
+        await Application.findByIdAndDelete(req.params.id);
+
+        res.json({
+            success: true,
+            message: 'Draft application deleted successfully',
+        });
+    } catch (error) {
+        next(error);
+    }
+};
+
+/**
+ * @desc    Submit existing draft application
+ * @route   POST /api/applications/:id/submit-draft
+ * @access  Private (PwD User)
+ */
+const submitDraft = async (req, res, next) => {
+    try {
+        const application = await Application.findOne({ _id: req.params.id, applicant: req.user._id });
+
+        if (!application) {
+            return res.status(404).json({
+                success: false,
+                message: 'Draft application not found',
+            });
+        }
+
+        if (application.status !== 'DRAFT') {
+            return res.status(400).json({
+                success: false,
+                message: 'Application has already been submitted',
+            });
+        }
+
+        const {
+            disabilityType,
+            disabilityDescription,
+            congenitalOrAcquired,
+            applicantName,
+            dateOfBirth,
+            gender,
+            address,
+            phone,
+        } = req.body;
+
+        if (disabilityType) application.disabilityType = disabilityType;
+        if (disabilityDescription) application.disabilityDescription = disabilityDescription;
+        if (congenitalOrAcquired) application.congenitalOrAcquired = congenitalOrAcquired;
+        if (applicantName) application.applicantName = applicantName;
+        if (dateOfBirth) application.dateOfBirth = dateOfBirth;
+        if (gender) application.gender = gender;
+        if (address) application.address = address;
+        if (phone) application.phone = phone;
+
+        if (!application.disabilityType || !application.disabilityDescription) {
+            return res.status(400).json({
+                success: false,
+                message: 'Please complete all required disability details before submitting',
+            });
+        }
+
+        application.status = 'SUBMITTED';
+        application.statusHistory.push({
+            status: 'SUBMITTED',
+            changedAt: new Date(),
+            timestamp: new Date(),
+            changedBy: req.user._id,
+            changedByRole: 'PWD_USER',
+            changedByModel: 'User',
+            remarks: 'Draft submitted as formal application',
+        });
+
+        if (req.files && req.files.length > 0) {
+            const newDocs = req.files.map((file) => ({
+                name: file.originalname,
+                url: `/uploads/${req.user._id}/${file.filename}`,
+                type: req.body.documentType || 'other',
+            }));
+            application.documents.push(...newDocs);
+        }
+
+        await application.save();
+
+        res.json({
+            success: true,
+            message: 'Application submitted successfully',
             data: application,
         });
     } catch (error) {
@@ -87,6 +351,13 @@ const submitApplication = async (req, res, next) => {
  */
 const getMyApplications = async (req, res, next) => {
     try {
+        if (!req.user || !req.user._id) {
+            return res.status(401).json({
+                success: false,
+                message: 'User authentication required',
+            });
+        }
+
         const applications = await Application.find({ applicant: req.user._id })
             .populate('assignedDoctor', 'name specialization hospital')
             .populate('reviewedBy', 'name institution')
@@ -171,6 +442,28 @@ const uploadDocuments = async (req, res, next) => {
             return res.status(403).json({
                 success: false,
                 message: 'Not authorized',
+            });
+        }
+
+        // Strict upload restrictions
+        if (application.status === 'APPROVED') {
+            return res.status(400).json({
+                success: false,
+                message: 'Cannot upload documents after Final Approval',
+            });
+        }
+
+        if (['REJECTED', 'DOCTOR_REJECTED'].includes(application.status)) {
+            return res.status(400).json({
+                success: false,
+                message: 'Cannot upload documents after Final Rejection',
+            });
+        }
+
+        if (application.status !== 'DOCUMENTS_REQUESTED') {
+            return res.status(400).json({
+                success: false,
+                message: 'Document upload is only permitted when additional documents are requested by the doctor',
             });
         }
 
@@ -770,6 +1063,9 @@ const overrideAndReassign = async (req, res, next) => {
 
 module.exports = {
     submitApplication,
+    saveDraft,
+    deleteDraft,
+    submitDraft,
     getMyApplications,
     getApplication,
     uploadDocuments,

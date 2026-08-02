@@ -2,6 +2,9 @@ const express = require('express');
 const router = express.Router();
 const {
     submitApplication,
+    saveDraft,
+    deleteDraft,
+    submitDraft,
     getMyApplications,
     getApplication,
     uploadDocuments,
@@ -22,6 +25,9 @@ const upload = require('../middleware/upload');
 
 // PwD User routes
 router.post('/', protect, authorize('PWD_USER'), upload.array('documents', 5), submitApplication);
+router.post('/draft', protect, authorize('PWD_USER'), upload.array('documents', 5), saveDraft);
+router.delete('/:id/draft', protect, authorize('PWD_USER'), deleteDraft);
+router.post('/:id/submit-draft', protect, authorize('PWD_USER'), upload.array('documents', 5), submitDraft);
 router.get('/my', protect, authorize('PWD_USER'), getMyApplications);
 
 // Shared routes (authenticated users with role checks)
