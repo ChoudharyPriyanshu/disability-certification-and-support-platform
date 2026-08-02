@@ -157,7 +157,7 @@ const AdminApplicationDetail = () => {
     const isRejected = app.status === 'REJECTED'
     const isDoctorRejected = app.status === 'DOCTOR_REJECTED'
     const isApproved = app.status === 'APPROVED'
-    const isDoctorApproved = ['DOCTOR_APPROVED', 'ASSESSMENT_COMPLETED'].includes(app.status)
+    const isDoctorApproved = ['DOCTOR_APPROVED', 'EVALUATION_SUBMITTED', 'ASSESSMENT_COMPLETED'].includes(app.status)
     const isSecondaryReview = app.isSecondaryReview || app.status === 'SECONDARY_REVIEW'
     const isDocsRequested = app.status === 'DOCUMENTS_REQUESTED'
 
@@ -618,7 +618,7 @@ const AdminApplicationDetail = () => {
                         </div>
                     )}
 
-                    {/* Medical Authority Final Decision (Approve / Reject) */}
+                    {/* Medical Authority Final Decision (Approve / Request Reassessment / Reject) */}
                     {(canReview || canApprove || canReject) && !isDoctorRejected && !isApproved && !isRejected && (
                         <div className="card">
                             <h3 style={{ fontSize: '14px', marginBottom: '10px' }}>Medical Authority Final Decision</h3>
@@ -626,7 +626,7 @@ const AdminApplicationDetail = () => {
                             {isDoctorApproved && (
                                 <div style={{ fontSize: '12.5px', color: 'var(--color-green-900)', background: 'var(--color-green-50)', padding: '10px 12px', borderRadius: '6px', border: '1px solid var(--color-green-200)', marginBottom: '14px', lineHeight: 1.4 }}>
                                     <CheckCircle size={16} color="var(--color-green-700)" style={{ display: 'inline', marginRight: '6px' }} />
-                                    <span><strong>Doctor Approved:</strong> Dr. {app.assignedDoctor?.name || 'Doctor'} has evaluated and approved this application ({app.doctorEvaluation?.disabilityPercentage}% {app.doctorEvaluation?.disabilityType}). Medical Authority can now perform final Approval or Rejection.</span>
+                                    <span><strong>Doctor Evaluation Submitted:</strong> Dr. {app.assignedDoctor?.name || 'Doctor'} evaluated disability as <strong>{app.doctorEvaluation?.disabilityPercentage}% {app.doctorEvaluation?.disabilityType}</strong>. Medical Authority can perform Final Approval, Request Reassessment, or Final Rejection.</span>
                                 </div>
                             )}
 
@@ -642,6 +642,37 @@ const AdminApplicationDetail = () => {
                                     onClick={handleApprove} disabled={!!actionLoading}>
                                     {actionLoading === 'Application approved' ? <span className="spinner spinner-sm" /> : <><CheckCircle size={14} /> Final Approve Application</>}
                                 </button>
+                            )}
+
+                            {isDoctorApproved && !app.isOverrideApplied && (
+                                <div style={{ background: 'var(--color-slate-50)', padding: '12px', borderRadius: '6px', border: '1px solid var(--border-color)', marginBottom: '8px' }}>
+                                    <div style={{ fontSize: '12px', fontWeight: 700, color: 'var(--color-slate-800)', marginBottom: '6px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                        <RefreshCw size={13} color="var(--color-blue-600)" /> Request Reassessment (Reassign Doctor)
+                                    </div>
+                                    <select className="form-input form-select" style={{ fontSize: '12px', marginBottom: '6px' }}
+                                        value={overrideDoctor} onChange={(e) => setOverrideDoctor(e.target.value)}>
+                                        <option value="">Select new doctor for reassessment...</option>
+                                        {availableOverrideDoctors.map((d) => (
+                                            <option key={d._id} value={d._id}>Dr. {d.name} — {d.specialization}</option>
+                                        ))}
+                                    </select>
+                                    <textarea
+                                        className="form-input form-textarea"
+                                        rows={2}
+                                        placeholder="Enter reassessment justification remarks..."
+                                        value={overrideRemarks}
+                                        onChange={(e) => setOverrideRemarks(e.target.value)}
+                                        style={{ fontSize: '12px', marginBottom: '6px' }}
+                                    />
+                                    <button
+                                        className="btn btn-secondary"
+                                        style={{ width: '100%', justifyContent: 'center', fontSize: '12px' }}
+                                        onClick={handleOverrideReassign}
+                                        disabled={!!actionLoading || !overrideDoctor || !overrideRemarks.trim()}
+                                    >
+                                        {actionLoading === 'Medical Authority Override' ? <span className="spinner spinner-sm" /> : 'Reassign for Secondary Reassessment'}
+                                    </button>
+                                </div>
                             )}
 
                             {canReject && (

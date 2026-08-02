@@ -680,10 +680,10 @@ const overrideAndReassign = async (req, res, next) => {
             });
         }
 
-        if (application.status !== 'DOCTOR_REJECTED') {
+        if (!['DOCTOR_REJECTED', 'EVALUATION_SUBMITTED', 'DOCTOR_APPROVED'].includes(application.status)) {
             return res.status(400).json({
                 success: false,
-                message: 'Medical Authority override re-assignment is only allowed for doctor-rejected applications',
+                message: 'Medical Authority re-assignment is only allowed for doctor-rejected or evaluated applications',
             });
         }
 
@@ -724,6 +724,7 @@ const overrideAndReassign = async (req, res, next) => {
         application.isSecondaryReview = true;
         application.isOverrideApplied = true;
         application.overrideCount = (application.overrideCount || 0) + 1;
+        application.documentsApprovedByDoctor = false;
         application.status = 'SECONDARY_REVIEW';
         application.reviewedBy = req.user._id;
         application.adminRemarks = remarks.trim();
