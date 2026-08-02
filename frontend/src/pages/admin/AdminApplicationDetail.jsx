@@ -116,7 +116,7 @@ const AdminApplicationDetail = () => {
         }
 
         const isoString = chosenDateTime.toISOString()
-        action(() => applicationService.schedule(id, { assessmentDate: isoString }), 'Assessment scheduled')
+        action(() => applicationService.schedule(id, { assessmentDate: isoString, assessmentTimeSlot: selectedSlot.label }), 'Assessment scheduled')
     }
 
     const handleAddRemarks = () => {

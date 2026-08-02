@@ -8,8 +8,12 @@ const STATUS_CONFIG = {
     SUBMITTED: { text: 'Submitted', cls: 'badge-submitted', icon: '○' },
     UNDER_REVIEW: { text: 'Under Review', cls: 'badge-review', icon: '◐' },
     DOCTOR_ASSIGNED: { text: 'Doctor Assigned', cls: 'badge-assigned', icon: '◑' },
+    DOCUMENTS_REQUESTED: { text: 'Documents Requested', cls: 'badge-pending', icon: '?' },
     ASSESSMENT_SCHEDULED: { text: 'Assessment Scheduled', cls: 'badge-scheduled', icon: '◑' },
-    ASSESSMENT_COMPLETED: { text: 'Evaluation Submitted', cls: 'badge-completed', icon: '◕' },
+    ASSESSMENT_COMPLETED: { text: 'Doctor Approved', cls: 'badge-completed', icon: '◕' },
+    DOCTOR_APPROVED: { text: 'Doctor Approved', cls: 'badge-completed', icon: '◕' },
+    DOCTOR_REJECTED: { text: 'Under Authority Review', cls: 'badge-rejected', icon: '✕' },
+    SECONDARY_REVIEW: { text: 'Secondary Review', cls: 'badge-assigned', icon: '◐' },
     APPROVED: { text: 'Approved', cls: 'badge-approved', icon: '●' },
     REJECTED: { text: 'Rejected', cls: 'badge-rejected', icon: '✕' },
 }
@@ -36,7 +40,7 @@ const MyApplications = () => {
                 {/* Header + New Application */}
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
                     <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                        {['ALL', 'SUBMITTED', 'APPROVED', 'REJECTED'].map((f) => (
+                        {['ALL', 'SUBMITTED', 'DOCUMENTS_REQUESTED', 'APPROVED', 'REJECTED'].map((f) => (
                             <button
                                 key={f}
                                 onClick={() => setFilter(f)}
@@ -93,6 +97,11 @@ const MyApplications = () => {
                                                 <div style={{ fontSize: '13px', color: 'var(--color-slate-400)' }}>
                                                     Applied {new Date(app.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' })}
                                                 </div>
+                                                {app.assessmentDate && (
+                                                    <div style={{ marginTop: '8px', display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: 'var(--color-green-800)', background: 'var(--color-green-50)', padding: '4px 8px', borderRadius: '6px', border: '1px solid var(--color-green-200)', fontWeight: 600 }}>
+                                                        <span>📅 Assessment: <strong>{new Date(app.assessmentDate).toLocaleDateString('en-IN', { weekday: 'short', month: 'short', day: 'numeric' })}</strong> ({app.assessmentTimeSlot || new Date(app.assessmentDate).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })})</span>
+                                                    </div>
+                                                )}
                                             </div>
                                             <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
                                                 <span className={`badge ${s?.cls}`}>{s?.text}</span>

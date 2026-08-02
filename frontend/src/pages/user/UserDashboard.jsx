@@ -10,8 +10,12 @@ const statusLabel = {
     SUBMITTED: { text: 'Submitted', cls: 'badge-submitted' },
     UNDER_REVIEW: { text: 'Under Review', cls: 'badge-review' },
     DOCTOR_ASSIGNED: { text: 'Doctor Assigned', cls: 'badge-assigned' },
+    DOCUMENTS_REQUESTED: { text: 'Action Required: Docs Requested', cls: 'badge-pending' },
     ASSESSMENT_SCHEDULED: { text: 'Assessment Scheduled', cls: 'badge-scheduled' },
-    ASSESSMENT_COMPLETED: { text: 'Evaluation Done', cls: 'badge-completed' },
+    ASSESSMENT_COMPLETED: { text: 'Doctor Approved', cls: 'badge-completed' },
+    DOCTOR_APPROVED: { text: 'Doctor Approved', cls: 'badge-completed' },
+    DOCTOR_REJECTED: { text: 'Under Authority Review', cls: 'badge-rejected' },
+    SECONDARY_REVIEW: { text: 'Secondary Review', cls: 'badge-assigned' },
     APPROVED: { text: 'Approved', cls: 'badge-approved' },
     REJECTED: { text: 'Rejected', cls: 'badge-rejected' },
 }
@@ -56,7 +60,78 @@ const UserDashboard = () => {
                     <div className="spinner" />
                 </div>
             ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '32px' }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
+                    {/* Action Required: Documents Requested Alert Banner */}
+                    {applications.some((a) => a.status === 'DOCUMENTS_REQUESTED') && (
+                        <motion.div
+                            initial={{ opacity: 0, y: -10 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            className="card"
+                            style={{ background: 'var(--color-amber-50)', borderColor: 'var(--color-amber-200)', borderLeft: '4px solid var(--color-amber-600)' }}
+                        >
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '16px', flexWrap: 'wrap' }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                                    <div style={{ width: '38px', height: '38px', borderRadius: '50%', background: 'var(--color-amber-100)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                                        <AlertCircle size={20} color="var(--color-amber-700)" />
+                                    </div>
+                                    <div>
+                                        <h3 style={{ fontSize: '14px', fontWeight: 700, color: 'var(--color-amber-900)', margin: 0 }}>
+                                            Action Required: Additional Documents Requested
+                                        </h3>
+                                        <p style={{ fontSize: '12.5px', color: 'var(--color-amber-800)', margin: '2px 0 0 0' }}>
+                                            The evaluating doctor has requested additional documents for your disability application.
+                                        </p>
+                                    </div>
+                                </div>
+                                <Link
+                                    to={`/my-applications/${applications.find((a) => a.status === 'DOCUMENTS_REQUESTED')?._id}`}
+                                    className="btn btn-primary btn-sm"
+                                    style={{ background: 'var(--color-amber-600)', borderColor: 'var(--color-amber-700)', color: 'white', whiteSpace: 'nowrap' }}
+                                >
+                                    Upload Documents <ChevronRight size={14} />
+                                </Link>
+                            </div>
+                        </motion.div>
+                    )}
+
+                    {/* Upcoming Assessment Appointment Banner */}
+                    {applications.some((a) => a.status === 'ASSESSMENT_SCHEDULED') && (
+                        <motion.div
+                            initial={{ opacity: 0, y: -10 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            className="card"
+                            style={{ background: 'var(--color-green-50)', borderColor: 'var(--color-green-200)', borderLeft: '4px solid var(--color-green-600)' }}
+                        >
+                            {(() => {
+                                const scheduledApp = applications.find((a) => a.status === 'ASSESSMENT_SCHEDULED')
+                                return (
+                                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '16px', flexWrap: 'wrap' }}>
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                                            <div style={{ width: '38px', height: '38px', borderRadius: '50%', background: 'var(--color-green-100)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                                                <Clock size={20} color="var(--color-green-700)" />
+                                            </div>
+                                            <div>
+                                                <h3 style={{ fontSize: '14px', fontWeight: 700, color: 'var(--color-green-900)', margin: 0 }}>
+                                                    Upcoming Assessment: {new Date(scheduledApp.assessmentDate).toLocaleDateString('en-IN', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })} ({scheduledApp.assessmentTimeSlot || new Date(scheduledApp.assessmentDate).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })})
+                                                </h3>
+                                                <p style={{ fontSize: '12.5px', color: 'var(--color-green-800)', margin: '2px 0 0 0' }}>
+                                                    Assigned Specialist: Dr. <strong>{scheduledApp.assignedDoctor?.name || 'Medical Officer'}</strong>
+                                                </p>
+                                            </div>
+                                        </div>
+                                        <Link
+                                            to={`/my-applications/${scheduledApp._id}`}
+                                            className="btn btn-primary btn-sm"
+                                            style={{ background: 'var(--color-green-700)', borderColor: 'var(--color-green-800)', color: 'white', whiteSpace: 'nowrap' }}
+                                        >
+                                            View Appointment <ChevronRight size={14} />
+                                        </Link>
+                                    </div>
+                                )
+                            })()}
+                        </motion.div>
+                    )}
+
                     {/* Welcome card */}
                     <motion.div
                         initial={{ opacity: 0, y: 12 }}

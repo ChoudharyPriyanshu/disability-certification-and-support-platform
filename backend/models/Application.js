@@ -142,6 +142,7 @@ const applicationSchema = new mongoose.Schema(
             ref: 'Doctor',
         },
         assessmentDate: Date,
+        assessmentTimeSlot: String,
 
         // Doctor evaluation
         doctorEvaluation: {

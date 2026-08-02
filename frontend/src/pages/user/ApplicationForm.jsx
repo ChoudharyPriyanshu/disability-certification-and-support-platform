@@ -19,6 +19,7 @@ const ApplicationForm = () => {
     const [files, setFiles] = useState([])
     const [loading, setLoading] = useState(false)
     const [error, setError] = useState('')
+    const [declarationAccepted, setDeclarationAccepted] = useState(false)
     const [form, setForm] = useState({
         applicantName: '', dateOfBirth: '', gender: '', address: '', phone: '',
         disabilityType: '', disabilityDescription: '', congenitalOrAcquired: '',
@@ -71,6 +72,12 @@ const ApplicationForm = () => {
     }
 
     const handleSubmit = async () => {
+        if (!declarationAccepted) {
+            setError('You must accept the self-declaration to submit your application.')
+            toast.error('Please accept the declaration before submitting.')
+            return
+        }
+
         setLoading(true)
         setError('')
         try {
@@ -316,11 +323,21 @@ const ApplicationForm = () => {
                                         </div>
                                     ))}
 
-                                    <div className="form-field">
-                                        <label style={{ display: 'flex', gap: '10px', cursor: 'pointer', alignItems: 'flex-start' }}>
-                                            <input type="checkbox" required style={{ marginTop: '3px' }} />
-                                            <span style={{ fontSize: '13px', color: 'var(--color-slate-600)', lineHeight: 1.6 }}>
-                                                I declare that the information provided is true and correct to the best of my knowledge. I understand that submitting false information is punishable under applicable law.
+                                    <div className="form-field" style={{ background: declarationAccepted ? 'var(--color-green-50)' : 'var(--color-slate-50)', padding: '14px', borderRadius: '8px', border: `1.5px solid ${declarationAccepted ? 'var(--color-green-600)' : 'var(--border-color)'}`, transition: 'all 0.2s ease' }}>
+                                        <label style={{ display: 'flex', gap: '12px', cursor: 'pointer', alignItems: 'flex-start' }}>
+                                            <input
+                                                type="checkbox"
+                                                id="declarationCheckbox"
+                                                checked={declarationAccepted}
+                                                onChange={(e) => {
+                                                    setDeclarationAccepted(e.target.checked)
+                                                    if (e.target.checked) setError('')
+                                                }}
+                                                style={{ marginTop: '3px', width: '16px', height: '16px', accentColor: 'var(--color-green-700)', cursor: 'pointer' }}
+                                                required
+                                            />
+                                            <span style={{ fontSize: '13px', color: declarationAccepted ? 'var(--color-green-900)' : 'var(--color-slate-700)', fontWeight: declarationAccepted ? 600 : 400, lineHeight: 1.6 }}>
+                                                I hereby declare that all information provided in this application is true, complete, and correct to the best of my knowledge. I understand that submitting false or misleading information is punishable under applicable laws. <span className="required-star" style={{ color: 'var(--color-danger)' }}>*</span>
                                             </span>
                                         </label>
                                     </div>
@@ -340,7 +357,7 @@ const ApplicationForm = () => {
                                         Continue
                                     </button>
                                 ) : (
-                                    <button type="button" className="btn btn-primary" onClick={handleSubmit} disabled={loading}>
+                                    <button type="button" className="btn btn-primary" onClick={handleSubmit} disabled={loading || !declarationAccepted}>
                                         {loading ? <span className="spinner spinner-sm" /> : 'Submit Application'}
                                     </button>
                                 )}

@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react'
 import { useParams } from 'react-router-dom'
 import { applicationService } from '../../services/apiServices'
 import DashboardLayout from '../../layouts/DashboardLayout'
-import { Clock, User, Stethoscope, CheckCircle, XCircle, AlertCircle, FileQuestion, Upload, FileText, History, ShieldAlert } from 'lucide-react'
+import { Clock, User, Stethoscope, CheckCircle, XCircle, AlertCircle, FileQuestion, Upload, FileText, History, ShieldAlert, Calendar } from 'lucide-react'
 import { motion } from 'framer-motion'
 import toast from 'react-hot-toast'
 
@@ -84,7 +84,7 @@ const ApplicationDetail = () => {
         </DashboardLayout>
     )
 
-    const currentIdx = ALL_STEPS.indexOf(app.status)
+    const currentIdx = app.status === 'DOCUMENTS_REQUESTED' ? 2 : ALL_STEPS.indexOf(app.status)
     const isRejected = ['REJECTED', 'DOCTOR_REJECTED'].includes(app.status)
     const isDocsRequested = app.status === 'DOCUMENTS_REQUESTED'
     const latestRevision = app.documentRevisions?.length > 0 ? app.documentRevisions[app.documentRevisions.length - 1] : null
@@ -130,6 +130,61 @@ const ApplicationDetail = () => {
                         )}
                     </div>
                 </motion.div>
+
+                {/* Assessment Schedule Details Card (Visible when assessment date is scheduled) */}
+                {app.assessmentDate && (
+                    <motion.div
+                        initial={{ opacity: 0, y: 10 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        className="card"
+                        style={{
+                            background: 'linear-gradient(135deg, var(--color-green-50), #ffffff)',
+                            borderColor: 'var(--color-green-200)',
+                            borderLeft: '4px solid var(--color-green-600)',
+                        }}
+                    >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '10px' }}>
+                            <Calendar size={20} color="var(--color-green-700)" />
+                            <h3 style={{ fontSize: '15px', fontWeight: 700, color: 'var(--color-green-900)', margin: 0 }}>
+                                Physical Assessment Appointment Scheduled
+                            </h3>
+                        </div>
+                        <p style={{ fontSize: '13px', color: 'var(--color-green-800)', margin: '0 0 14px 0', lineHeight: 1.5 }}>
+                            Your physical assessment appointment has been scheduled by the Medical Authority. Please appear at the assessment center on time with your original documents.
+                        </p>
+
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '12px' }}>
+                            <div style={{ background: 'white', padding: '12px 14px', borderRadius: '8px', border: '1px solid var(--color-green-200)' }}>
+                                <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--color-slate-400)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                                    Scheduled Date
+                                </div>
+                                <div style={{ fontSize: '14px', fontWeight: 700, color: 'var(--color-green-900)', marginTop: '4px' }}>
+                                    📅 {new Date(app.assessmentDate).toLocaleDateString('en-IN', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}
+                                </div>
+                            </div>
+
+                            <div style={{ background: 'white', padding: '12px 14px', borderRadius: '8px', border: '1px solid var(--color-green-200)' }}>
+                                <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--color-slate-400)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                                    Time Slot
+                                </div>
+                                <div style={{ fontSize: '14px', fontWeight: 700, color: 'var(--color-green-900)', marginTop: '4px' }}>
+                                    ⏰ {app.assessmentTimeSlot || new Date(app.assessmentDate).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}
+                                </div>
+                            </div>
+
+                            {app.assignedDoctor && (
+                                <div style={{ background: 'white', padding: '12px 14px', borderRadius: '8px', border: '1px solid var(--color-green-200)' }}>
+                                    <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--color-slate-400)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                                        Assigned Doctor
+                                    </div>
+                                    <div style={{ fontSize: '13.5px', fontWeight: 700, color: 'var(--color-green-900)', marginTop: '4px' }}>
+                                        👨‍⚕️ Dr. {app.assignedDoctor.name || 'Medical Officer'}
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+                    </motion.div>
+                )}
 
                 {/* Resubmit Documents Panel (if status === DOCUMENTS_REQUESTED) */}
                 {isDocsRequested && (

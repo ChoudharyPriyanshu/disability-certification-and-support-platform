@@ -337,7 +337,7 @@ const assignDoctor = async (req, res, next) => {
  */
 const scheduleAssessment = async (req, res, next) => {
     try {
-        const { assessmentDate } = req.body;
+        const { assessmentDate, assessmentTimeSlot } = req.body;
 
         const application = await Application.findById(req.params.id);
         if (!application) {
@@ -385,10 +385,11 @@ const scheduleAssessment = async (req, res, next) => {
         }
 
         application.assessmentDate = scheduledTime;
+        application.assessmentTimeSlot = assessmentTimeSlot || scheduledTime.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
         application.status = 'ASSESSMENT_SCHEDULED';
         application._statusChangedBy = req.user._id;
         application._statusChangedByRole = req.user.role;
-        application._statusRemarks = `Assessment scheduled for ${new Date(assessmentDate).toLocaleDateString('en-IN')}`;
+        application._statusRemarks = `Assessment scheduled for ${scheduledTime.toLocaleDateString('en-IN')} (${application.assessmentTimeSlot})`;
         await application.save();
 
         res.json({
