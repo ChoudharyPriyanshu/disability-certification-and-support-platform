@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { doctorService } from '../../services/apiServices'
 import DashboardLayout from '../../layouts/DashboardLayout'
-import { AlertCircle, CheckCircle, FileText, Download, Eye, XCircle, FileQuestion, History, RefreshCw, ShieldAlert } from 'lucide-react'
+import { AlertCircle, CheckCircle, FileText, Download, Eye, XCircle, FileQuestion, History, RefreshCw, ShieldAlert, Clock } from 'lucide-react'
 import { motion } from 'framer-motion'
 import toast from 'react-hot-toast'
 
@@ -381,113 +381,146 @@ const CaseDetail = () => {
                             Complete this form after the physical assessment. This information will be used for the final certificate.
                         </p>
 
-                        {caseData.status !== 'ASSESSMENT_SCHEDULED' ? (
-                            <div className="alert alert-warning" style={{ marginBottom: 0 }}>
-                                <AlertCircle size={16} />
-                                <div>
-                                    <strong>Medical Evaluation Locked:</strong> You can only submit the final evaluation after the assessment date has been scheduled by the Medical Authority.
-                                    <div style={{ fontSize: '12px', marginTop: '4px', opacity: 0.8 }}>Current Status: {caseData.status.replace(/_/g, ' ')}</div>
-                                </div>
-                            </div>
-                        ) : (
-                            <form onSubmit={handleSubmitEvaluation} style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
-                                <div className="form-field">
-                                    <label className="form-label">Confirmed Disability Type</label>
-                                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '8px' }}>
-                                        {DISABILITY_TYPES.map((type) => (
-                                            <button key={type} type="button"
-                                                onClick={() => setForm((f) => ({ ...f, disabilityType: type }))}
-                                                style={{
-                                                    padding: '8px 12px', borderRadius: 'var(--radius-md)',
-                                                    border: `1.5px solid ${form.disabilityType === type ? 'var(--color-green-600)' : 'var(--border-color)'}`,
-                                                    background: form.disabilityType === type ? 'var(--color-green-50)' : 'var(--surface-secondary)',
-                                                    color: form.disabilityType === type ? 'var(--color-green-700)' : 'var(--color-slate-600)',
-                                                    fontSize: '13px', fontWeight: 600, fontFamily: 'var(--font-sans)', cursor: 'pointer', textAlign: 'left',
-                                                }}>
-                                                {type}
-                                            </button>
-                                        ))}
-                                    </div>
-                                </div>
-                                <div className="form-field">
-                                    <label className="form-label" htmlFor="pct">Disability Percentage</label>
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
-                                        <input id="pct" type="range" min={0} max={100} step={5}
-                                            value={form.disabilityPercentage || 0}
-                                            onChange={(e) => setForm((f) => ({ ...f, disabilityPercentage: e.target.value }))}
-                                            style={{ flex: 1, accentColor: 'var(--color-green-600)' }} />
-                                        <div style={{ fontFamily: 'var(--font-serif)', fontSize: '1.5rem', fontWeight: 700, color: 'var(--color-slate-900)', minWidth: '52px', textAlign: 'right' }}>
-                                            {form.disabilityPercentage || 0}%
-                                        </div>
-                                    </div>
-                                    <input type="number" className="form-input" min={0} max={100}
-                                        value={form.disabilityPercentage}
-                                        onChange={(e) => setForm((f) => ({ ...f, disabilityPercentage: e.target.value }))}
-                                        placeholder="Or enter exact percentage"
-                                        style={{ marginTop: '6px' }} />
-                                </div>
-                                <div className="form-field">
-                                    <label className="form-label">Supporting Evidence (Photographs & Reports)</label>
-                                    <div style={{ 
-                                        border: '2px dashed var(--border-color)', 
-                                        borderRadius: 'var(--radius-md)', 
-                                        padding: '24px', 
-                                        textAlign: 'center',
-                                        background: 'var(--surface-secondary)',
-                                        cursor: 'pointer',
-                                        transition: 'all 0.2s ease'
-                                    }}
-                                    onClick={() => document.getElementById('evidence-upload').click()}
-                                    >
-                                        <input id="evidence-upload" type="file" multiple 
-                                            onChange={handleFileChange}
-                                            style={{ display: 'none' }} 
-                                            accept=".pdf,image/*"
-                                        />
-                                        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px' }}>
-                                            <div style={{ padding: '10px', background: 'var(--color-white)', borderRadius: '50%', boxShadow: 'var(--shadow-sm)' }}>
-                                                <Download size={20} color="var(--color-slate-400)" />
-                                            </div>
-                                            <div>
-                                                <div style={{ fontSize: '14px', fontWeight: 600, color: 'var(--color-slate-700)' }}>Click to upload files</div>
-                                                <div style={{ fontSize: '11px', color: 'var(--color-slate-400)', marginTop: '2px' }}>PNG, JPG or PDF up to 5MB</div>
-                                            </div>
-                                        </div>
-                                    </div>
+                        {(() => {
+                            const isScheduled = caseData.status === 'ASSESSMENT_SCHEDULED'
+                            const isFuture = caseData.assessmentDate && new Date(caseData.assessmentDate).getTime() > Date.now()
+                            const isFormInactive = !isScheduled || isFuture
 
-                                    {files.length > 0 && (
-                                        <div style={{ marginTop: '12px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                                            {files.map((file, i) => (
-                                                <div key={i} className="card-inset" style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '8px 12px' }}>
-                                                    <FileText size={14} color="var(--color-slate-400)" />
-                                                    <div style={{ flex: 1, fontSize: '12.5px', color: 'var(--color-slate-700)', fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                                        {file.name}
-                                                    </div>
-                                                    <button type="button" onClick={(e) => { e.stopPropagation(); removeFile(i); }} 
-                                                        style={{ border: 'none', background: 'none', color: 'var(--color-rose-500)', fontSize: '18px', cursor: 'pointer', padding: '0 4px' }}>
-                                                        &times;
-                                                    </button>
-                                                </div>
-                                            ))}
+                            return (
+                                <div>
+                                    {isFormInactive && (
+                                        <div className="alert alert-warning" style={{ marginBottom: '18px', background: 'var(--color-amber-50)', borderColor: 'var(--color-amber-200)', display: 'flex', alignItems: 'flex-start', gap: '10px' }}>
+                                            <Clock size={18} color="var(--color-amber-700)" style={{ flexShrink: 0, marginTop: '2px' }} />
+                                            <div>
+                                                <strong style={{ color: 'var(--color-amber-900)' }}>Medical Evaluation Form Inactive:</strong>
+                                                {!isScheduled ? (
+                                                    <span style={{ display: 'block', marginTop: '2px', color: 'var(--color-amber-800)', fontSize: '12.5px' }}>
+                                                        Form will unlock after Medical Authority schedules the physical assessment date and time. (Current Status: {caseData.status.replace(/_/g, ' ')})
+                                                    </span>
+                                                ) : (
+                                                    <span style={{ display: 'block', marginTop: '2px', color: 'var(--color-amber-800)', fontSize: '12.5px' }}>
+                                                        The physical assessment for this applicant is scheduled for <strong>{new Date(caseData.assessmentDate).toLocaleDateString('en-IN', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })} at {caseData.assessmentTimeSlot || new Date(caseData.assessmentDate).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}</strong>. The evaluation form will activate automatically when the assessment time arrives.
+                                                    </span>
+                                                )}
+                                            </div>
                                         </div>
                                     )}
+
+                                    <form
+                                        onSubmit={isFormInactive ? (e) => e.preventDefault() : handleSubmitEvaluation}
+                                        style={{
+                                            display: 'flex',
+                                            flexDirection: 'column',
+                                            gap: '18px',
+                                            opacity: isFormInactive ? 0.5 : 1,
+                                            pointerEvents: isFormInactive ? 'none' : 'auto',
+                                            userSelect: isFormInactive ? 'none' : 'auto',
+                                        }}
+                                    >
+                                        <div className="form-field">
+                                            <label className="form-label">Confirmed Disability Type</label>
+                                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '8px' }}>
+                                                {DISABILITY_TYPES.map((type) => (
+                                                    <button key={type} type="button"
+                                                        disabled={isFormInactive}
+                                                        onClick={() => setForm((f) => ({ ...f, disabilityType: type }))}
+                                                        style={{
+                                                            padding: '8px 12px', borderRadius: 'var(--radius-md)',
+                                                            border: `1.5px solid ${form.disabilityType === type ? 'var(--color-green-600)' : 'var(--border-color)'}`,
+                                                            background: form.disabilityType === type ? 'var(--color-green-50)' : 'var(--surface-secondary)',
+                                                            color: form.disabilityType === type ? 'var(--color-green-700)' : 'var(--color-slate-600)',
+                                                            fontSize: '13px', fontWeight: 600, fontFamily: 'var(--font-sans)', cursor: 'pointer', textAlign: 'left',
+                                                        }}>
+                                                        {type}
+                                                    </button>
+                                                ))}
+                                            </div>
+                                        </div>
+                                        <div className="form-field">
+                                            <label className="form-label" htmlFor="pct">Disability Percentage</label>
+                                            <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
+                                                <input id="pct" type="range" min={0} max={100} step={5}
+                                                    disabled={isFormInactive}
+                                                    value={form.disabilityPercentage || 0}
+                                                    onChange={(e) => setForm((f) => ({ ...f, disabilityPercentage: e.target.value }))}
+                                                    style={{ flex: 1, accentColor: 'var(--color-green-600)' }} />
+                                                <div style={{ fontFamily: 'var(--font-serif)', fontSize: '1.5rem', fontWeight: 700, color: 'var(--color-slate-900)', minWidth: '52px', textAlign: 'right' }}>
+                                                    {form.disabilityPercentage || 0}%
+                                                </div>
+                                            </div>
+                                            <input type="number" className="form-input" min={0} max={100}
+                                                disabled={isFormInactive}
+                                                value={form.disabilityPercentage}
+                                                onChange={(e) => setForm((f) => ({ ...f, disabilityPercentage: e.target.value }))}
+                                                placeholder="Or enter exact percentage"
+                                                style={{ marginTop: '6px' }} />
+                                        </div>
+                                        <div className="form-field">
+                                            <label className="form-label">Supporting Evidence (Photographs & Reports)</label>
+                                            <div style={{ 
+                                                border: '2px dashed var(--border-color)', 
+                                                borderRadius: 'var(--radius-md)', 
+                                                padding: '24px', 
+                                                textAlign: 'center',
+                                                background: 'var(--surface-secondary)',
+                                                cursor: isFormInactive ? 'not-allowed' : 'pointer',
+                                                transition: 'all 0.2s ease'
+                                            }}
+                                            onClick={() => !isFormInactive && document.getElementById('evidence-upload').click()}
+                                            >
+                                                <input id="evidence-upload" type="file" multiple 
+                                                    disabled={isFormInactive}
+                                                    onChange={handleFileChange}
+                                                    style={{ display: 'none' }} 
+                                                    accept=".pdf,image/*"
+                                                />
+                                                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px' }}>
+                                                    <div style={{ padding: '10px', background: 'var(--color-white)', borderRadius: '50%', boxShadow: 'var(--shadow-sm)' }}>
+                                                        <Download size={20} color="var(--color-slate-400)" />
+                                                    </div>
+                                                    <div>
+                                                        <div style={{ fontSize: '14px', fontWeight: 600, color: 'var(--color-slate-700)' }}>Click to upload files</div>
+                                                        <div style={{ fontSize: '11px', color: 'var(--color-slate-400)', marginTop: '2px' }}>PNG, JPG or PDF up to 5MB</div>
+                                                    </div>
+                                                </div>
+                                            </div>
+
+                                            {files.length > 0 && (
+                                                <div style={{ marginTop: '12px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                                                    {files.map((file, i) => (
+                                                        <div key={i} className="card-inset" style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '8px 12px' }}>
+                                                            <FileText size={14} color="var(--color-slate-400)" />
+                                                            <div style={{ flex: 1, fontSize: '12.5px', color: 'var(--color-slate-700)', fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                                                {file.name}
+                                                            </div>
+                                                            <button type="button" onClick={(e) => { e.stopPropagation(); removeFile(i); }} 
+                                                                style={{ border: 'none', background: 'none', color: 'var(--color-rose-500)', fontSize: '18px', cursor: 'pointer', padding: '0 4px' }}>
+                                                                &times;
+                                                            </button>
+                                                        </div>
+                                                    ))}
+                                                </div>
+                                            )}
+                                        </div>
+                                        <div className="form-field">
+                                            <label className="form-label" htmlFor="notes">Clinical Notes</label>
+                                            <textarea id="notes" className="form-input form-textarea" rows={4}
+                                                disabled={isFormInactive}
+                                                placeholder="Describe your clinical findings, assessment observations, and any relevant notes..."
+                                                value={form.notes}
+                                                onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))} />
+                                        </div>
+                                        <div className="alert alert-warning">
+                                            <AlertCircle size={15} style={{ flexShrink: 0 }} />
+                                            <span>This evaluation is final and will directly determine the disability percentage on the official certificate.</span>
+                                        </div>
+                                        <button type="submit" className="btn btn-primary" disabled={submitting || isFormInactive} style={{ justifyContent: 'center' }}>
+                                            {submitting ? <span className="spinner spinner-sm" /> : 'Submit Evaluation'}
+                                        </button>
+                                    </form>
                                 </div>
-                                <div className="form-field">
-                                    <label className="form-label" htmlFor="notes">Clinical Notes</label>
-                                    <textarea id="notes" className="form-input form-textarea" rows={4}
-                                        placeholder="Describe your clinical findings, assessment observations, and any relevant notes..."
-                                        value={form.notes}
-                                        onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))} />
-                                </div>
-                                <div className="alert alert-warning">
-                                    <AlertCircle size={15} style={{ flexShrink: 0 }} />
-                                    <span>This evaluation is final and will directly determine the disability percentage on the official certificate.</span>
-                                </div>
-                                <button type="submit" className="btn btn-primary" disabled={submitting} style={{ justifyContent: 'center' }}>
-                                    {submitting ? <span className="spinner spinner-sm" /> : 'Submit Evaluation'}
-                                </button>
-                            </form>
-                        )}
+                            )
+                        })()}
                     </div>
                 ))}
             </div>

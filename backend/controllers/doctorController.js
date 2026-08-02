@@ -88,6 +88,16 @@ const submitEvaluation = async (req, res, next) => {
             });
         }
 
+        // Check if current time has reached the scheduled physical assessment time
+        if (application.assessmentDate && new Date(application.assessmentDate).getTime() > Date.now()) {
+            const formattedDate = new Date(application.assessmentDate).toLocaleDateString('en-IN');
+            const timeSlot = application.assessmentTimeSlot || new Date(application.assessmentDate).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+            return res.status(400).json({
+                success: false,
+                message: `Cannot submit evaluation before the scheduled physical assessment time (${formattedDate} at ${timeSlot})`,
+            });
+        }
+
         if (!disabilityPercentage || disabilityPercentage < 0 || disabilityPercentage > 100) {
             return res.status(400).json({
                 success: false,
