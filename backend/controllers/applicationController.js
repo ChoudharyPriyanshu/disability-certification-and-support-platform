@@ -19,6 +19,24 @@ const submitApplication = async (req, res, next) => {
             phone,
         } = req.body;
 
+        // Validate Date of Birth on application submission
+        const targetDob = dateOfBirth || req.user.dateOfBirth;
+        if (targetDob) {
+            const dob = new Date(targetDob);
+            if (isNaN(dob.getTime())) {
+                return res.status(400).json({
+                    success: false,
+                    message: 'Invalid date of birth format',
+                });
+            }
+            if (dob > new Date()) {
+                return res.status(400).json({
+                    success: false,
+                    message: 'Date of birth cannot be in the future',
+                });
+            }
+        }
+
         const application = await Application.create({
             applicant: req.user._id,
             applicantName: applicantName || req.user.name,

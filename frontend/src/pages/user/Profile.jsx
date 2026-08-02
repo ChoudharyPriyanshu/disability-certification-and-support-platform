@@ -5,6 +5,7 @@ import DashboardLayout from '../../layouts/DashboardLayout'
 import { User, Mail, Phone, MapPin, Calendar, Hash, Briefcase, Award, Building, Save, Edit2, X } from 'lucide-react'
 import { motion } from 'framer-motion'
 import toast from 'react-hot-toast'
+import { getMaxDobStr, getMinDobStr, validateDateOfBirth } from '../../utils/validators'
 
 const Profile = () => {
     const { user: authUser, role, setUser: setAuthUser } = useAuth()
@@ -37,11 +38,19 @@ const Profile = () => {
 
     const handleSubmit = async (e) => {
         e.preventDefault()
+
+        if (formData.dateOfBirth) {
+            const dobErr = validateDateOfBirth(formData.dateOfBirth)
+            if (dobErr) {
+                toast.error(dobErr)
+                return
+            }
+        }
+
         setSaving(true)
         try {
             const res = await authService.updateProfile(formData)
             setProfile(res.data.data)
-            // Update auth context if name changed
             if (res.data.data.name !== authUser.name) {
                 setAuthUser({ ...authUser, name: res.data.data.name })
             }
@@ -75,13 +84,15 @@ const Profile = () => {
                     type={type}
                     name={name}
                     className="form-input"
-                    value={formData[name] || ''}
+                    value={type === 'date' && formData[name] ? new Date(formData[name]).toISOString().split('T')[0] : (formData[name] || '')}
                     onChange={handleChange}
-                    disabled={name === 'email'} // Email usually not editable
+                    max={type === 'date' ? getMaxDobStr() : undefined}
+                    min={type === 'date' ? getMinDobStr() : undefined}
+                    disabled={name === 'email'}
                 />
             ) : (
                 <div className="card-inset" style={{ fontSize: '0.9375rem', color: 'var(--color-slate-800)' }}>
-                    {value || <span style={{ color: 'var(--color-slate-400)', fontStyle: 'italic' }}>Not provided</span>}
+                    {type === 'date' && value ? new Date(value).toLocaleDateString('en-IN') : (value || <span style={{ color: 'var(--color-slate-400)', fontStyle: 'italic' }}>Not provided</span>)}
                 </div>
             )}
         </div>

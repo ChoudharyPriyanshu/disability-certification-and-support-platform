@@ -131,13 +131,32 @@ export const maskAadhaar = (value) => {
 }
 
 // ─── Date of Birth ─────────────────────────────────────────────
+export const getMaxDobStr = () => {
+    const today = new Date()
+    const year = today.getFullYear()
+    const month = String(today.getMonth() + 1).padStart(2, '0')
+    const day = String(today.getDate()).padStart(2, '0')
+    return `${year}-${month}-${day}`
+}
+
+export const getMinDobStr = () => {
+    const today = new Date()
+    const year = today.getFullYear() - 120
+    const month = String(today.getMonth() + 1).padStart(2, '0')
+    const day = String(today.getDate()).padStart(2, '0')
+    return `${year}-${month}-${day}`
+}
+
 export const validateDateOfBirth = (value) => {
     if (!value) return 'Date of birth is required'
     const dob = new Date(value)
-    if (isNaN(dob.getTime())) return 'Invalid date'
+    if (isNaN(dob.getTime())) return 'Invalid date format'
     const today = new Date()
-    today.setHours(0, 0, 0, 0)
+    today.setHours(23, 59, 59, 999)
     if (dob > today) return 'Date of birth cannot be in the future'
+    const minDob = new Date()
+    minDob.setFullYear(today.getFullYear() - 120)
+    if (dob < minDob) return 'Date of birth must be within the last 120 years'
     return ''
 }
 

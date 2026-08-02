@@ -1,10 +1,11 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { applicationService } from '../../services/apiServices'
+import { applicationService, authService } from '../../services/apiServices'
 import DashboardLayout from '../../layouts/DashboardLayout'
-import { AlertCircle, Upload, X, FileText } from 'lucide-react'
+import { AlertCircle, Upload, X, FileText, CheckCircle2, UserCheck } from 'lucide-react'
 import { motion, AnimatePresence } from 'framer-motion'
 import toast from 'react-hot-toast'
+import { getMaxDobStr, getMinDobStr, validateDateOfBirth } from '../../utils/validators'
 
 const STEPS = ['Personal Details', 'Disability Info', 'Documents', 'Review & Submit']
 
@@ -24,6 +25,30 @@ const ApplicationForm = () => {
     })
     const navigate = useNavigate()
 
+    // Auto-fetch profile details on component load
+    useEffect(() => {
+        const fetchProfile = async () => {
+            try {
+                const res = await authService.getProfile()
+                const u = res.data?.data
+                if (u) {
+                    setForm((prev) => ({
+                        ...prev,
+                        applicantName: prev.applicantName || u.name || '',
+                        dateOfBirth: prev.dateOfBirth || (u.dateOfBirth ? new Date(u.dateOfBirth).toISOString().split('T')[0] : ''),
+                        gender: prev.gender || u.gender || '',
+                        address: prev.address || u.address || '',
+                        phone: prev.phone || u.phone || '',
+                    }))
+                    toast.success('Profile details auto-fetched from your account', { id: 'profile-autofetch' })
+                }
+            } catch (err) {
+                console.error('Error fetching profile for application:', err)
+            }
+        }
+        fetchProfile()
+    }, [])
+
     const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }))
 
     const addFiles = (e) => {
@@ -35,7 +60,12 @@ const ApplicationForm = () => {
 
     const nextStep = () => {
         setError('')
-        if (step === 0 && !form.applicantName) { setError('Please enter your full name'); return }
+        if (step === 0) {
+            if (!form.applicantName || !form.applicantName.trim()) { setError('Please enter your full name'); return }
+            if (!form.dateOfBirth) { setError('Please select your date of birth'); return }
+            const dobErr = validateDateOfBirth(form.dateOfBirth)
+            if (dobErr) { setError(dobErr); return }
+        }
         if (step === 1 && !form.disabilityType) { setError('Please select a disability type'); return }
         setStep((s) => Math.min(s + 1, STEPS.length - 1))
     }
@@ -99,7 +129,11 @@ const ApplicationForm = () => {
                             {step === 0 && (
                                 <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
                                     <h3 style={{ marginBottom: '4px' }}>Personal Details</h3>
-                                    <p style={{ fontSize: '14px', color: 'var(--color-slate-400)', marginBottom: '8px' }}>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '8px 12px', background: 'var(--color-green-50)', border: '1px solid var(--color-green-200)', borderRadius: '6px', fontSize: '12px', color: 'var(--color-green-800)', marginBottom: '4px' }}>
+                                        <CheckCircle2 size={15} color="var(--color-green-700)" style={{ flexShrink: 0 }} />
+                                        <span>Personal details auto-fetched from your user profile. Verify or update if needed.</span>
+                                    </div>
+                                    <p style={{ fontSize: '13px', color: 'var(--color-slate-400)', marginBottom: '8px' }}>
                                         Enter your details exactly as they appear on your Aadhaar card.
                                     </p>
                                     <div className="form-field">
@@ -110,7 +144,16 @@ const ApplicationForm = () => {
                                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
                                         <div className="form-field">
                                             <label className="form-label" htmlFor="dob">Date of birth</label>
-                                            <input id="dob" type="date" className="form-input" value={form.dateOfBirth} onChange={set('dateOfBirth')} />
+                                            <input
+                                                id="dob"
+                                                type="date"
+                                                className="form-input"
+                                                value={form.dateOfBirth}
+                                                onChange={set('dateOfBirth')}
+                                                max={getMaxDobStr()}
+                                                min={getMinDobStr()}
+                                                required
+                                            />
                                         </div>
                                         <div className="form-field">
                                             <label className="form-label">Gender</label>

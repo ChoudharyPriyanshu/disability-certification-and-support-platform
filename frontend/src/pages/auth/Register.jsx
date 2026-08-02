@@ -9,7 +9,7 @@ import {
     validateName, validateEmail, validatePassword, validateConfirmPassword,
     validatePhone, validateAadhaar, validateDateOfBirth, validateGender,
     validateAddress, validateStep1, validateStep2, getPasswordStrength,
-    maskAadhaar, sanitizeInput,
+    maskAadhaar, sanitizeInput, getMaxDobStr, getMinDobStr,
 } from '../../utils/validators'
 
 const Register = () => {
@@ -430,7 +430,8 @@ const Register = () => {
                                 value={form.dateOfBirth}
                                 onChange={setField('dateOfBirth')}
                                 onBlur={handleBlur('dateOfBirth')}
-                                max={todayStr}
+                                max={getMaxDobStr()}
+                                min={getMinDobStr()}
                                 aria-required="true"
                                 aria-invalid={!!hasFieldError('dateOfBirth')}
                                 aria-describedby={hasFieldError('dateOfBirth') ? 'dateOfBirth-error' : undefined}
