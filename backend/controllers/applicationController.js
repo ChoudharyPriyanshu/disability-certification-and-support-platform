@@ -1,3 +1,7 @@
+const Application = require('../models/Application');
+const User = require('../models/User');
+const Doctor = require('../models/Doctor');
+
 const ACTIVE_STATUSES = [
     'DRAFT',
     'SUBMITTED',

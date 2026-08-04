@@ -12,6 +12,7 @@ const STATUS_CONFIG = {
     DOCTOR_ASSIGNED: { text: 'Doctor Assigned', cls: 'badge-assigned', icon: '◑' },
     DOCUMENTS_REQUESTED: { text: 'Documents Requested', cls: 'badge-pending', icon: '?' },
     ASSESSMENT_SCHEDULED: { text: 'Assessment Scheduled', cls: 'badge-scheduled', icon: '◑' },
+    EVALUATION_SUBMITTED: { text: 'Submitted (Evaluation Done)', cls: 'badge-completed', icon: '◕' },
     ASSESSMENT_COMPLETED: { text: 'Doctor Approved', cls: 'badge-completed', icon: '◕' },
     DOCTOR_APPROVED: { text: 'Doctor Approved', cls: 'badge-completed', icon: '◕' },
     DOCTOR_REJECTED: { text: 'Under Authority Review', cls: 'badge-rejected', icon: '✕' },

@@ -38,7 +38,9 @@ const CaseDetail = () => {
                         notes: data.doctorEvaluation.notes || '',
                     })
                 }
-                if (data.status === 'ASSESSMENT_COMPLETED') setSubmitted(true)
+                if (['EVALUATION_SUBMITTED', 'ASSESSMENT_COMPLETED', 'DOCTOR_APPROVED'].includes(data.status) || data.doctorEvaluation?.submittedAt) {
+                    setSubmitted(true)
+                }
             })
             .catch(console.error)
             .finally(() => setLoading(false))
@@ -93,10 +95,12 @@ const CaseDetail = () => {
         })
 
         try {
-            await doctorService.evaluate(id, formData)
+            const res = await doctorService.evaluate(id, formData)
+            if (res.data?.data) {
+                setCaseData(res.data.data)
+            }
             setSubmitted(true)
             toast.success('Evaluation submitted successfully')
-            navigate('/doctor/cases')
         } catch (err) {
             toast.error(err.response?.data?.message || 'Submission failed')
         } finally {
@@ -131,7 +135,14 @@ const CaseDetail = () => {
 
                 {/* Patient details */}
                 <div className="card">
-                    <h3 style={{ fontSize: '1rem', marginBottom: '14px' }}>Patient Information</h3>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
+                        <h3 style={{ fontSize: '1rem', margin: 0 }}>Patient Information</h3>
+                        {(submitted || ['EVALUATION_SUBMITTED', 'ASSESSMENT_COMPLETED', 'DOCTOR_APPROVED'].includes(caseData.status)) && (
+                            <span className="badge badge-completed" style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '12px', padding: '4px 10px' }}>
+                                <CheckCircle size={13} /> Submitted
+                            </span>
+                        )}
+                    </div>
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
                         {[
                             { label: 'Full Name', value: caseData.applicantName },
@@ -366,13 +377,29 @@ const CaseDetail = () => {
                         style={{ background: 'var(--color-green-50)', borderColor: 'var(--color-green-200)', textAlign: 'center', padding: '40px 32px' }}
                     >
                         <CheckCircle size={48} color="var(--color-green-700)" style={{ margin: '0 auto 16px' }} />
-                        <h3 style={{ fontSize: '1.0625rem', color: 'var(--color-green-800)', marginBottom: '8px' }}>
-                            Evaluation Submitted
+                        <h3 style={{ fontSize: '1.2rem', fontWeight: 700, color: 'var(--color-green-900)', marginBottom: '8px' }}>
+                            Medical Evaluation Submitted
                         </h3>
-                        <p style={{ fontSize: '13.5px', color: 'var(--color-green-700)', marginBottom: '24px' }}>
-                            {form.disabilityType} — {form.disabilityPercentage}% disability<br />
-                            Your evaluation has been sent to the medical authority.
+                        <div style={{ marginBottom: '16px' }}>
+                            <span className="badge badge-completed" style={{ fontSize: '13px', padding: '6px 14px', fontWeight: 700 }}>
+                                Submitted
+                            </span>
+                        </div>
+                        <p style={{ fontSize: '14px', color: 'var(--color-green-800)', marginBottom: '24px', lineHeight: 1.6 }}>
+                            <strong>Confirmed Disability:</strong> {form.disabilityType || caseData.doctorEvaluation?.disabilityType}<br />
+                            <strong>Percentage:</strong> {form.disabilityPercentage || caseData.doctorEvaluation?.disabilityPercentage}%<br />
+                            <span style={{ fontSize: '12.5px', color: 'var(--color-green-700)' }}>
+                                Your evaluation has been submitted to the medical authority for final certificate processing.
+                            </span>
                         </p>
+                        <button
+                            type="button"
+                            className="btn btn-secondary"
+                            onClick={() => navigate('/doctor/cases')}
+                            style={{ margin: '0 auto', fontSize: '13px', padding: '8px 16px' }}
+                        >
+                            Back to Assigned Cases
+                        </button>
                     </motion.div>
                 ) : (
                     <div className="card">

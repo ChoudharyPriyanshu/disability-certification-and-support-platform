@@ -37,7 +37,7 @@ const registerLimiter = rateLimit({
 // Rate limiter for login — max 10 attempts per IP per 15 minutes
 const loginLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
-    max: 10,
+    max: 100,
     standardHeaders: true,
     legacyHeaders: false,
     message: {

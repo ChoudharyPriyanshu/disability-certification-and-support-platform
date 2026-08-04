@@ -10,6 +10,7 @@ const STATUS_OPTIONS = [
     { value: 'UNDER_REVIEW', label: 'Under Review' },
     { value: 'DOCTOR_ASSIGNED', label: 'Doctor Assigned' },
     { value: 'ASSESSMENT_SCHEDULED', label: 'Assessment Scheduled' },
+    { value: 'EVALUATION_SUBMITTED', label: 'Evaluation Submitted' },
     { value: 'ASSESSMENT_COMPLETED', label: 'Evaluation Done' },
     { value: 'APPROVED', label: 'Approved' },
     { value: 'REJECTED', label: 'Rejected' },
@@ -18,7 +19,8 @@ const STATUS_OPTIONS = [
 const BADGE_MAP = {
     SUBMITTED: 'badge-submitted', UNDER_REVIEW: 'badge-review',
     DOCTOR_ASSIGNED: 'badge-assigned', ASSESSMENT_SCHEDULED: 'badge-scheduled',
-    ASSESSMENT_COMPLETED: 'badge-completed', APPROVED: 'badge-approved', REJECTED: 'badge-rejected',
+    EVALUATION_SUBMITTED: 'badge-completed', ASSESSMENT_COMPLETED: 'badge-completed',
+    APPROVED: 'badge-approved', REJECTED: 'badge-rejected',
 }
 
 const AdminApplications = () => {

@@ -11,6 +11,7 @@ const STATUS_META = {
     UNDER_REVIEW: { label: 'Under Medical Review', icon: '◐', done: true },
     DOCTOR_ASSIGNED: { label: 'Doctor Assigned', icon: '◑', done: true },
     ASSESSMENT_SCHEDULED: { label: 'Assessment Scheduled', icon: '◑', done: true },
+    EVALUATION_SUBMITTED: { label: 'Medical Evaluation Submitted', icon: '◕', done: true },
     ASSESSMENT_COMPLETED: { label: 'Doctor Approved', icon: '◕', done: true },
     DOCTOR_APPROVED: { label: 'Doctor Approved', icon: '◕', done: true },
     DOCUMENTS_REQUESTED: { label: 'Additional Documents Requested', icon: '?', done: false },
@@ -22,7 +23,7 @@ const STATUS_META = {
 
 const ALL_STEPS = [
     'SUBMITTED', 'UNDER_REVIEW', 'DOCTOR_ASSIGNED',
-    'ASSESSMENT_SCHEDULED', 'DOCTOR_APPROVED', 'APPROVED',
+    'ASSESSMENT_SCHEDULED', 'EVALUATION_SUBMITTED', 'DOCTOR_APPROVED', 'APPROVED',
 ]
 
 const ApplicationDetail = () => {

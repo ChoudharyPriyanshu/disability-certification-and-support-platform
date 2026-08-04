@@ -7,7 +7,8 @@ import { motion } from 'framer-motion'
 
 const BADGE_MAP = {
     DOCTOR_ASSIGNED: 'badge-assigned', ASSESSMENT_SCHEDULED: 'badge-scheduled',
-    ASSESSMENT_COMPLETED: 'badge-completed', REJECTED: 'badge-rejected',
+    EVALUATION_SUBMITTED: 'badge-completed', ASSESSMENT_COMPLETED: 'badge-completed',
+    DOCTOR_APPROVED: 'badge-completed', REJECTED: 'badge-rejected', DOCTOR_REJECTED: 'badge-rejected',
 }
 
 const DoctorDashboard = () => {
@@ -21,9 +22,9 @@ const DoctorDashboard = () => {
             .finally(() => setLoading(false))
     }, [])
 
-    const pending = cases.filter((c) => !['ASSESSMENT_COMPLETED', 'REJECTED'].includes(c.status))
-    const completed = cases.filter((c) => c.status === 'ASSESSMENT_COMPLETED')
-    const rejected = cases.filter((c) => c.status === 'REJECTED')
+    const pending = cases.filter((c) => !['ASSESSMENT_COMPLETED', 'EVALUATION_SUBMITTED', 'DOCTOR_APPROVED', 'REJECTED', 'DOCTOR_REJECTED'].includes(c.status))
+    const completed = cases.filter((c) => ['ASSESSMENT_COMPLETED', 'EVALUATION_SUBMITTED', 'DOCTOR_APPROVED'].includes(c.status))
+    const rejected = cases.filter((c) => ['REJECTED', 'DOCTOR_REJECTED'].includes(c.status))
 
     return (
         <DashboardLayout pageTitle="Doctor Dashboard" pageSubtitle="Your assigned assessment cases">
@@ -79,7 +80,7 @@ const DoctorDashboard = () => {
                                             </div>
                                         </div>
                                         <span className={`badge ${BADGE_MAP[c.status] || 'badge-assigned'}`}>
-                                            {c.status?.replace(/_/g, ' ')}
+                                            {['EVALUATION_SUBMITTED', 'ASSESSMENT_COMPLETED', 'DOCTOR_APPROVED'].includes(c.status) ? 'Submitted' : c.status?.replace(/_/g, ' ')}
                                         </span>
                                         <ChevronRight size={15} color="var(--color-slate-400)" />
                                     </div>

@@ -121,10 +121,6 @@ const ApplicationForm = () => {
                     congenitalOrAcquired: prev.congenitalOrAcquired || draftData?.congenitalOrAcquired || '',
                 }))
 
-                if (userProfile && (userProfile.phone || userProfile.address || userProfile.dateOfBirth || userProfile.gender)) {
-                    updateUser(userProfile)
-                }
-
                 if (!draftData && (fetchedName || fetchedPhone || fetchedAddress || fetchedDob)) {
                     toast.success('Personal details auto-fetched from your account profile', { id: 'profile-autofetch' })
                 }
@@ -133,7 +129,7 @@ const ApplicationForm = () => {
             }
         }
         initForm()
-    }, [urlDraftId, authUser])
+    }, [urlDraftId])
 
     const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }))
 

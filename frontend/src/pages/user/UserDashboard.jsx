@@ -12,6 +12,7 @@ const statusLabel = {
     DOCTOR_ASSIGNED: { text: 'Doctor Assigned', cls: 'badge-assigned' },
     DOCUMENTS_REQUESTED: { text: 'Action Required: Docs Requested', cls: 'badge-pending' },
     ASSESSMENT_SCHEDULED: { text: 'Assessment Scheduled', cls: 'badge-scheduled' },
+    EVALUATION_SUBMITTED: { text: 'Submitted (Evaluation Done)', cls: 'badge-completed' },
     ASSESSMENT_COMPLETED: { text: 'Doctor Approved', cls: 'badge-completed' },
     DOCTOR_APPROVED: { text: 'Doctor Approved', cls: 'badge-completed' },
     DOCTOR_REJECTED: { text: 'Under Authority Review', cls: 'badge-rejected' },

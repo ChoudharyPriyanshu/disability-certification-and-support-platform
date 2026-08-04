@@ -31,7 +31,8 @@ const AdminDashboard = () => {
     const STATUS_BADGE = {
         SUBMITTED: 'badge-submitted', UNDER_REVIEW: 'badge-review',
         DOCTOR_ASSIGNED: 'badge-assigned', ASSESSMENT_SCHEDULED: 'badge-scheduled',
-        ASSESSMENT_COMPLETED: 'badge-completed', APPROVED: 'badge-approved', REJECTED: 'badge-rejected',
+        EVALUATION_SUBMITTED: 'badge-completed', ASSESSMENT_COMPLETED: 'badge-completed',
+        APPROVED: 'badge-approved', REJECTED: 'badge-rejected',
     }
 
     const cards = [
