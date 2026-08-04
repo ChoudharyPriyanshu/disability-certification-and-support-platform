@@ -132,60 +132,77 @@ const ApplicationDetail = () => {
                     </div>
                 </motion.div>
 
-                {/* Assessment Schedule Details Card (Visible when assessment date is scheduled) */}
-                {app.assessmentDate && (
-                    <motion.div
-                        initial={{ opacity: 0, y: 10 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        className="card"
-                        style={{
-                            background: 'linear-gradient(135deg, var(--color-green-50), #ffffff)',
-                            borderColor: 'var(--color-green-200)',
-                            borderLeft: '4px solid var(--color-green-600)',
-                        }}
-                    >
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '10px' }}>
-                            <Calendar size={20} color="var(--color-green-700)" />
-                            <h3 style={{ fontSize: '15px', fontWeight: 700, color: 'var(--color-green-900)', margin: 0 }}>
-                                Physical Assessment Appointment Scheduled
-                            </h3>
-                        </div>
-                        <p style={{ fontSize: '13px', color: 'var(--color-green-800)', margin: '0 0 14px 0', lineHeight: 1.5 }}>
-                            Your physical assessment appointment has been scheduled by the Medical Authority. Please appear at the assessment center on time with your original documents.
-                        </p>
-
-                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '12px' }}>
-                            <div style={{ background: 'white', padding: '12px 14px', borderRadius: '8px', border: '1px solid var(--color-green-200)' }}>
-                                <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--color-slate-400)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                                    Scheduled Date
+                {/* Assessment Schedule / Completion Details Card */}
+                {app.assessmentDate && (() => {
+                    const isEvaluationDone = ['EVALUATION_SUBMITTED', 'ASSESSMENT_COMPLETED', 'DOCTOR_APPROVED', 'APPROVED'].includes(app.status) || app.doctorEvaluation?.submittedAt;
+                    return (
+                        <motion.div
+                            initial={{ opacity: 0, y: 10 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            className="card"
+                            style={{
+                                background: 'linear-gradient(135deg, var(--color-green-50), #ffffff)',
+                                borderColor: 'var(--color-green-200)',
+                                borderLeft: '4px solid var(--color-green-600)',
+                            }}
+                        >
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', marginBottom: '10px', flexWrap: 'wrap' }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                                    {isEvaluationDone ? (
+                                        <CheckCircle size={20} color="var(--color-green-700)" />
+                                    ) : (
+                                        <Calendar size={20} color="var(--color-green-700)" />
+                                    )}
+                                    <h3 style={{ fontSize: '15px', fontWeight: 700, color: 'var(--color-green-900)', margin: 0 }}>
+                                        {isEvaluationDone ? 'Physical Assessment Completed' : 'Physical Assessment Appointment Scheduled'}
+                                    </h3>
                                 </div>
-                                <div style={{ fontSize: '14px', fontWeight: 700, color: 'var(--color-green-900)', marginTop: '4px' }}>
-                                    📅 {new Date(app.assessmentDate).toLocaleDateString('en-IN', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}
-                                </div>
+                                {isEvaluationDone && (
+                                    <span className="badge badge-completed" style={{ fontSize: '11.5px', padding: '3px 10px', fontWeight: 700 }}>
+                                        Completed
+                                    </span>
+                                )}
                             </div>
+                            <p style={{ fontSize: '13px', color: 'var(--color-green-800)', margin: '0 0 14px 0', lineHeight: 1.5 }}>
+                                {isEvaluationDone
+                                    ? `Your physical assessment has been completed by Dr. ${app.assignedDoctor?.name || 'the medical officer'} and the medical evaluation form has been submitted for final certificate approval.`
+                                    : 'Your physical assessment appointment has been scheduled by the Medical Authority. Please appear at the assessment center on time with your original documents.'
+                                }
+                            </p>
 
-                            <div style={{ background: 'white', padding: '12px 14px', borderRadius: '8px', border: '1px solid var(--color-green-200)' }}>
-                                <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--color-slate-400)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                                    Time Slot
-                                </div>
-                                <div style={{ fontSize: '14px', fontWeight: 700, color: 'var(--color-green-900)', marginTop: '4px' }}>
-                                    ⏰ {app.assessmentTimeSlot || new Date(app.assessmentDate).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}
-                                </div>
-                            </div>
-
-                            {app.assignedDoctor && (
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '12px' }}>
                                 <div style={{ background: 'white', padding: '12px 14px', borderRadius: '8px', border: '1px solid var(--color-green-200)' }}>
                                     <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--color-slate-400)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                                        Assigned Doctor
+                                        {isEvaluationDone ? 'Assessment Date' : 'Scheduled Date'}
                                     </div>
-                                    <div style={{ fontSize: '13.5px', fontWeight: 700, color: 'var(--color-green-900)', marginTop: '4px' }}>
-                                        👨‍⚕️ Dr. {app.assignedDoctor.name || 'Medical Officer'}
+                                    <div style={{ fontSize: '14px', fontWeight: 700, color: 'var(--color-green-900)', marginTop: '4px' }}>
+                                        📅 {new Date(app.assessmentDate).toLocaleDateString('en-IN', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}
                                     </div>
                                 </div>
-                            )}
-                        </div>
-                    </motion.div>
-                )}
+
+                                <div style={{ background: 'white', padding: '12px 14px', borderRadius: '8px', border: '1px solid var(--color-green-200)' }}>
+                                    <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--color-slate-400)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                                        Time Slot
+                                    </div>
+                                    <div style={{ fontSize: '14px', fontWeight: 700, color: 'var(--color-green-900)', marginTop: '4px' }}>
+                                        ⏰ {app.assessmentTimeSlot || new Date(app.assessmentDate).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}
+                                    </div>
+                                </div>
+
+                                {app.assignedDoctor && (
+                                    <div style={{ background: 'white', padding: '12px 14px', borderRadius: '8px', border: '1px solid var(--color-green-200)' }}>
+                                        <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--color-slate-400)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                                            Evaluating Doctor
+                                        </div>
+                                        <div style={{ fontSize: '13.5px', fontWeight: 700, color: 'var(--color-green-900)', marginTop: '4px' }}>
+                                            👨‍⚕️ Dr. {app.assignedDoctor.name || 'Medical Officer'}
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
+                        </motion.div>
+                    );
+                })()}
 
                 {/* Resubmit Documents Panel (if status === DOCUMENTS_REQUESTED) */}
                 {isDocsRequested && (

@@ -131,11 +131,18 @@ const MyApplications = () => {
                                                 <div style={{ fontSize: '13px', color: 'var(--color-slate-400)' }}>
                                                     Applied {new Date(app.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' })}
                                                 </div>
-                                                {app.assessmentDate && (
-                                                    <div style={{ marginTop: '8px', display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: 'var(--color-green-800)', background: 'var(--color-green-50)', padding: '4px 8px', borderRadius: '6px', border: '1px solid var(--color-green-200)', fontWeight: 600 }}>
-                                                        <span>📅 Assessment: <strong>{new Date(app.assessmentDate).toLocaleDateString('en-IN', { weekday: 'short', month: 'short', day: 'numeric' })}</strong> ({app.assessmentTimeSlot || new Date(app.assessmentDate).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })})</span>
-                                                    </div>
-                                                )}
+                                                {app.assessmentDate && (() => {
+                                                    const isDone = ['EVALUATION_SUBMITTED', 'ASSESSMENT_COMPLETED', 'DOCTOR_APPROVED', 'APPROVED'].includes(app.status) || app.doctorEvaluation?.submittedAt;
+                                                    return (
+                                                        <div style={{ marginTop: '8px', display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: 'var(--color-green-800)', background: 'var(--color-green-50)', padding: '4px 8px', borderRadius: '6px', border: '1px solid var(--color-green-200)', fontWeight: 600 }}>
+                                                            {isDone ? (
+                                                                <span>✓ Assessment Completed: <strong>{new Date(app.assessmentDate).toLocaleDateString('en-IN', { weekday: 'short', month: 'short', day: 'numeric' })}</strong></span>
+                                                            ) : (
+                                                                <span>📅 Assessment Scheduled: <strong>{new Date(app.assessmentDate).toLocaleDateString('en-IN', { weekday: 'short', month: 'short', day: 'numeric' })}</strong> ({app.assessmentTimeSlot || new Date(app.assessmentDate).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })})</span>
+                                                            )}
+                                                        </div>
+                                                    );
+                                                })()}
                                             </div>
                                             <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
                                                 <span className={`badge ${s?.cls}`}>{s?.text}</span>

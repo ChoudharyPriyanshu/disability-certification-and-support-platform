@@ -713,7 +713,7 @@ const approveApplication = async (req, res, next) => {
             });
         }
 
-        if (!['DOCTOR_APPROVED', 'ASSESSMENT_COMPLETED'].includes(application.status)) {
+        if (!['DOCTOR_APPROVED', 'ASSESSMENT_COMPLETED', 'EVALUATION_SUBMITTED'].includes(application.status)) {
             return res.status(400).json({
                 success: false,
                 message: `Cannot approve — current status: ${application.status}. Doctor evaluation must be submitted and approved first.`,
