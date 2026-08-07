@@ -1,0 +1,32 @@
+{
+  "name": "blockchain",
+  "version": "1.0.0",
+  "description": "Smart contracts and deployment setup for Disability Certification Platform on Polygon Amoy Testnet",
+  "main": "hardhat.config.js",
+  "scripts": {
+    "compile": "hardhat compile",
+    "test": "hardhat test",
+    "deploy:amoy": "hardhat run scripts/deploy.js --network amoy",
+    "deploy:local": "hardhat run scripts/deploy.js --network localhost",
+    "ignition:amoy": "hardhat ignition deploy ./ignition/modules/DisabilityCertificate.js --network amoy"
+  },
+  "keywords": [
+    "solidity",
+    "hardhat",
+    "polygon",
+    "amoy",
+    "disability-certification",
+    "ethereum"
+  ],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "@openzeppelin/contracts": "^5.0.2",
+    "dotenv": "^16.4.5"
+  },
+  "devDependencies": {
+    "@nomicfoundation/hardhat-toolbox": "^5.0.0",
+    "ethers": "^6.13.2",
+    "hardhat": "^2.22.8"
+  }
+}

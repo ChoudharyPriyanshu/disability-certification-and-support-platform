@@ -1,0 +1,45 @@
+# Dependencies
+node_modules/
+
+# Environment files
+.env
+.env.local
+.env.*.local
+
+# Hardhat build files
+cache/
+artifacts/
+
+# Coverage
+coverage/
+coverage.json
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
+
+# Temporary files
+*.tmp
+*.temp
+
+# TypeScript (if added later)
+dist/
+out/
+
+# Hardhat Ignition deployment artifacts
+ignition/deployments/
+
+# Optional: keep generated typechain files out of Git
+typechain-types/
