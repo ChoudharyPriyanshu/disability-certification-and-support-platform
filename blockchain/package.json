@@ -8,7 +8,7 @@
     "test": "hardhat test",
     "deploy:amoy": "hardhat run scripts/deploy.js --network amoy",
     "deploy:local": "hardhat run scripts/deploy.js --network localhost",
-    "ignition:amoy": "hardhat ignition deploy ./ignition/modules/DisabilityCertificate.js --network amoy"
+    "ignition:amoy": "hardhat ignition deploy ./ignition/modules/SakshamCertificateRegistry.js --network amoy"
   },
   "keywords": [
     "solidity",

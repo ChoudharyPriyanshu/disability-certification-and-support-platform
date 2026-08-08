@@ -2,7 +2,7 @@ const hre = require("hardhat");
 
 async function main() {
   console.log("==================================================");
-  console.log(" Starting Deployment: DisabilityCertificate");
+  console.log(" Starting Deployment: SakshamCertificateRegistry");
   console.log("==================================================");
 
   const networkName = hre.network.name;
@@ -13,18 +13,18 @@ async function main() {
   console.log(`Deployer Account: ${deployer.address}`);
 
   const balance = await hre.ethers.provider.getBalance(deployer.address);
-  console.log(`Account Balance : ${hre.ethers.formatEther(balance)} POL`);
+  console.log(`Account Balance : ${hre.ethers.formatEther(balance)} POL/ETH`);
 
-  console.log("Deploying contract to network...");
-  const DisabilityCertificate = await hre.ethers.getContractFactory("DisabilityCertificate");
-  const certificateContract = await DisabilityCertificate.deploy();
+  console.log("Deploying SakshamCertificateRegistry contract...");
+  const SakshamCertificateRegistry = await hre.ethers.getContractFactory("SakshamCertificateRegistry");
+  const contract = await SakshamCertificateRegistry.deploy();
 
-  await certificateContract.waitForDeployment();
-  const contractAddress = await certificateContract.getAddress();
+  await contract.waitForDeployment();
+  const contractAddress = await contract.getAddress();
 
   console.log("--------------------------------------------------");
   console.log(" 🎉 DEPLOYMENT SUCCESSFUL");
-  console.log(` Deployed Contract Address: ${contractAddress}`);
+  console.log(` Contract Address: ${contractAddress}`);
   console.log("--------------------------------------------------");
 
   return contractAddress;
