@@ -63,6 +63,31 @@ const certificateSchema = new mongoose.Schema(
             type: String,
             default: null,
         },
+        transactionHash: {
+            type: String,
+            default: null,
+        },
+        contractAddress: {
+            type: String,
+            default: null,
+        },
+        blockchainStatus: {
+            type: String,
+            enum: ['NONE', 'PENDING', 'CONFIRMED', 'FAILED'],
+            default: 'NONE',
+        },
+        blockchainNetwork: {
+            type: String,
+            default: null,
+        },
+        blockchainBlockNumber: {
+            type: Number,
+            default: null,
+        },
+        certificateVersion: {
+            type: Number,
+            default: 1,
+        },
         isVerified: {
             type: Boolean,
             default: false,

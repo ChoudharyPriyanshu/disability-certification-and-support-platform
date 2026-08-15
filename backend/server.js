@@ -38,6 +38,14 @@ app.use(csrfProtection);
 // Serve uploaded files
 app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
 
+// Disable caching for all API responses so DB changes sync in real-time
+app.use('/api', (req, res, next) => {
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0');
+    res.set('Pragma', 'no-cache');
+    res.set('Expires', '0');
+    next();
+});
+
 // --------------- Routes ---------------
 app.use('/api/auth', authRoutes);
 app.use('/api/applications', applicationRoutes);

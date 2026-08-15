@@ -13,7 +13,7 @@ const api = axios.create({
     withCredentials: true,
 })
 
-// Attach JWT token & CSRF header to every request
+// Attach JWT token, CSRF header & cache-busting timestamp to every request
 api.interceptors.request.use((config) => {
     const user = JSON.parse(localStorage.getItem('user') || 'null')
     if (user?.token) {
@@ -23,6 +23,13 @@ api.interceptors.request.use((config) => {
     const csrfToken = getCookie('XSRF-TOKEN')
     if (csrfToken) {
         config.headers['X-XSRF-TOKEN'] = csrfToken
+    }
+
+    if (config.method === 'get') {
+        config.headers['Cache-Control'] = 'no-cache, no-store, must-revalidate'
+        config.headers['Pragma'] = 'no-cache'
+        config.headers['Expires'] = '0'
+        config.params = { ...config.params, _t: Date.now() }
     }
 
     return config

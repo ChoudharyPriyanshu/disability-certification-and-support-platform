@@ -1,0 +1,207 @@
+const { ethers } = require('ethers');
+const path = require('path');
+const fs = require('fs');
+
+// Load contract ABI
+let contractAbi;
+try {
+    const abiPath = path.join(__dirname, '..', 'config', 'SakshamCertificateRegistry.json');
+    if (fs.existsSync(abiPath)) {
+        const artifact = JSON.parse(fs.readFileSync(abiPath, 'utf8'));
+        contractAbi = artifact.abi || artifact;
+    } else {
+        // Fallback to blockchain folder artifact
+        const fallbackPath = path.join(
+            __dirname,
+            '..',
+            '..',
+            'blockchain',
+            'artifacts',
+            'contracts',
+            'SakshamCertificateRegistry.sol',
+            'SakshamCertificateRegistry.json'
+        );
+        const artifact = JSON.parse(fs.readFileSync(fallbackPath, 'utf8'));
+        contractAbi = artifact.abi || artifact;
+    }
+} catch (error) {
+    console.error('❌ Failed to load SakshamCertificateRegistry ABI:', error.message);
+}
+
+/**
+ * Get Provider, Signer Wallet, and Contract Instance
+ */
+const getContractInstance = () => {
+    const rpcUrl = process.env.RPC_URL || process.env.POLYGON_AMOY_RPC_URL || 'https://polygon-amoy.drpc.org';
+    const privateKey = process.env.PRIVATE_KEY;
+    const contractAddress = process.env.CONTRACT_ADDRESS;
+
+    if (!rpcUrl) {
+        throw new Error('RPC_URL environment variable is missing.');
+    }
+    if (!privateKey || !privateKey.startsWith('0x') || privateKey.length !== 66) {
+        throw new Error('PRIVATE_KEY environment variable is missing or invalid.');
+    }
+    if (!contractAddress || !ethers.isAddress(contractAddress)) {
+        throw new Error(`CONTRACT_ADDRESS environment variable is missing or invalid address: ${contractAddress}`);
+    }
+
+    const provider = new ethers.JsonRpcProvider(rpcUrl);
+    const wallet = new ethers.Wallet(privateKey, provider);
+    const contract = new ethers.Contract(contractAddress, contractAbi, wallet);
+
+    return { provider, wallet, contract, contractAddress, rpcUrl };
+};
+
+/**
+ * Check if certificate exists on-chain
+ * @param {string} certificateId Unique certificate identifier
+ * @returns {Promise<boolean>}
+ */
+const checkCertificateExistsOnChain = async (certificateId) => {
+    try {
+        const { contract } = getContractInstance();
+        const exists = await contract.certificateExists(certificateId);
+        return Boolean(exists);
+    } catch (error) {
+        console.warn(`[BlockchainService] Error checking existence for ${certificateId}:`, error.message);
+        return false;
+    }
+};
+
+/**
+ * Check if certificate is valid and active on-chain
+ * @param {string} certificateId Unique certificate identifier
+ * @returns {Promise<boolean>}
+ */
+const isCertificateValidOnChain = async (certificateId) => {
+    try {
+        const { contract } = getContractInstance();
+        const isValid = await contract.isCertificateValid(certificateId);
+        return Boolean(isValid);
+    } catch (error) {
+        console.warn(`[BlockchainService] Error checking validity for ${certificateId}:`, error.message);
+        return false;
+    }
+};
+
+/**
+ * Retrieve stored certificate metadata from chain
+ * @param {string} certificateId Unique certificate identifier
+ * @returns {Promise<Object>}
+ */
+const getCertificateFromChain = async (certificateId) => {
+    try {
+        const { contract } = getContractInstance();
+        const cert = await contract.getCertificate(certificateId);
+        return {
+            certificateId: cert.certificateId,
+            certificateHash: cert.certificateHash,
+            authorityId: cert.authorityId,
+            doctorId: cert.doctorId,
+            hospitalId: cert.hospitalId,
+            disabilityCategory: cert.disabilityCategory,
+            disabilityPercentage: Number(cert.disabilityPercentage),
+            issueTimestamp: Number(cert.issueTimestamp),
+            version: Number(cert.version),
+            status: Number(cert.status) === 0 ? 'Active' : 'Revoked',
+        };
+    } catch (error) {
+        console.error(`[BlockchainService] Failed to fetch certificate ${certificateId} from chain:`, error.message);
+        throw error;
+    }
+};
+
+/**
+ * Issue certificate on Polygon Amoy blockchain
+ * @param {Object} certData Non-sensitive certificate parameters
+ * @returns {Promise<Object>} Transaction details & confirmation metrics
+ */
+const issueCertificateOnChain = async (certData) => {
+    const {
+        certificateId,
+        certificateHash,
+        authorityId,
+        doctorId,
+        hospitalId,
+        disabilityCategory,
+        disabilityPercentage,
+        version = 1,
+    } = certData;
+
+    // Sanitize non-sensitive parameters
+    const sanitizedId = String(certificateId || '').trim();
+    const sanitizedHash = String(certificateHash || '').trim();
+    const sanitizedAuthId = String(authorityId || 'AUTH-UNKNOWN').trim();
+    const sanitizedDocId = String(doctorId || 'DOC-UNKNOWN').trim();
+    const sanitizedHospId = String(hospitalId || 'HOSP-SAKSHAM').trim();
+    const sanitizedCategory = String(disabilityCategory || 'General Disability').trim();
+    const sanitizedPercentage = Math.min(100, Math.max(0, Number(disabilityPercentage) || 0));
+    const sanitizedVersion = Math.max(1, Number(version) || 1);
+
+    if (!sanitizedId || !sanitizedHash) {
+        throw new Error('Invalid certificate parameters: certificateId and certificateHash are required.');
+    }
+
+    console.log(`[BlockchainService] Initiating on-chain issuance for Certificate ID: ${sanitizedId}`);
+
+    // Idempotency & Failure Recovery Check: Check if already issued on-chain
+    const alreadyExists = await checkCertificateExistsOnChain(sanitizedId);
+    if (alreadyExists) {
+        console.log(`[BlockchainService] Certificate ${sanitizedId} already exists on-chain. Recovering record...`);
+        const onChainData = await getCertificateFromChain(sanitizedId);
+        const { contractAddress } = getContractInstance();
+
+        return {
+            success: true,
+            recovered: true,
+            transactionHash: 'EXISTING_ON_CHAIN',
+            contractAddress,
+            blockNumber: 0,
+            network: process.env.BLOCKCHAIN_NETWORK || 'polygon-amoy',
+            certificateHash: onChainData.certificateHash,
+            certificateVersion: onChainData.version,
+        };
+    }
+
+    const { contract, wallet, contractAddress } = getContractInstance();
+    console.log(`[BlockchainService] Sender address: ${wallet.address} -> Target Contract: ${contractAddress}`);
+
+    // Submit transaction
+    const tx = await contract.issueCertificate(
+        sanitizedId,
+        sanitizedHash,
+        sanitizedAuthId,
+        sanitizedDocId,
+        sanitizedHospId,
+        sanitizedCategory,
+        sanitizedPercentage,
+        sanitizedVersion
+    );
+
+    console.log(`[BlockchainService] Transaction submitted! Hash: ${tx.hash}. Waiting for block confirmation...`);
+
+    // Wait for confirmation (1 block)
+    const receipt = await tx.wait(1);
+
+    console.log(`[BlockchainService] 🎉 Transaction confirmed in block ${receipt.blockNumber}! Gas used: ${receipt.gasUsed.toString()}`);
+
+    return {
+        success: true,
+        recovered: false,
+        transactionHash: receipt.hash,
+        contractAddress,
+        blockNumber: receipt.blockNumber,
+        network: process.env.BLOCKCHAIN_NETWORK || 'polygon-amoy',
+        certificateHash: sanitizedHash,
+        certificateVersion: sanitizedVersion,
+    };
+};
+
+module.exports = {
+    getContractInstance,
+    checkCertificateExistsOnChain,
+    isCertificateValidOnChain,
+    getCertificateFromChain,
+    issueCertificateOnChain,
+};

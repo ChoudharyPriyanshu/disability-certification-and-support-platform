@@ -81,21 +81,47 @@ const submitEvaluation = async (req, res, next) => {
             });
         }
 
-        if (application.status !== 'ASSESSMENT_SCHEDULED') {
+        if (!['ASSESSMENT_SCHEDULED', 'EVALUATION_SUBMITTED', 'ASSESSMENT_COMPLETED', 'DOCTOR_APPROVED'].includes(application.status) && !application.assessmentDate) {
             return res.status(400).json({
                 success: false,
-                message: `Cannot submit evaluation — assessment must be scheduled first by the Medical Authority (Current status: ${application.status})`,
+                message: `Cannot submit evaluation — physical assessment must be scheduled first by the Medical Authority (Current status: ${application.status})`,
             });
         }
 
-        // Check if current time has reached the scheduled physical assessment time
-        if (application.assessmentDate && new Date(application.assessmentDate).getTime() > Date.now()) {
-            const formattedDate = new Date(application.assessmentDate).toLocaleDateString('en-IN');
-            const timeSlot = application.assessmentTimeSlot || new Date(application.assessmentDate).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
-            return res.status(400).json({
-                success: false,
-                message: `Cannot submit evaluation before the scheduled physical assessment time (${formattedDate} at ${timeSlot})`,
-            });
+const getAssessmentTimestamp = (dateVal, slotVal) => {
+    if (!dateVal) return null;
+    let d = new Date(dateVal);
+    if (isNaN(d.getTime())) return null;
+
+    if (slotVal && typeof slotVal === 'string') {
+        const timeMatch = slotVal.match(/(\d{1,2}):(\d{2})\s*(AM|PM)?/i);
+        if (timeMatch) {
+            let hour = parseInt(timeMatch[1], 10);
+            const min = parseInt(timeMatch[2], 10);
+            const period = timeMatch[3]?.toUpperCase();
+
+            if (period === 'PM' && hour < 12) hour += 12;
+            if (period === 'AM' && hour === 12) hour = 0;
+
+            const localDate = new Date(d);
+            localDate.setHours(hour, min, 0, 0);
+            return localDate.getTime();
+        }
+    }
+    return d.getTime();
+};
+
+        // Check if scheduled physical assessment date/time has arrived
+        if (application.assessmentDate) {
+            const targetTimestamp = getAssessmentTimestamp(application.assessmentDate, application.assessmentTimeSlot);
+            if (targetTimestamp && targetTimestamp > Date.now()) {
+                const formattedDate = new Date(application.assessmentDate).toLocaleDateString('en-IN');
+                const timeSlot = application.assessmentTimeSlot || new Date(application.assessmentDate).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+                return res.status(400).json({
+                    success: false,
+                    message: `Cannot submit evaluation before the scheduled physical assessment time (${formattedDate} at ${timeSlot})`,
+                });
+            }
         }
 
         if (!disabilityPercentage || disabilityPercentage < 0 || disabilityPercentage > 100) {

@@ -26,24 +26,37 @@ const CaseDetail = () => {
     const [decisionRemarks, setDecisionRemarks] = useState('')
     const [decisionLoading, setDecisionLoading] = useState(false)
 
+    const fetchCaseDetail = async () => {
+        try {
+            const res = await doctorService.getCaseDetail(id)
+            const data = res.data.data
+            setCaseData(data)
+            if (data.doctorEvaluation?.disabilityType) {
+                setForm({
+                    disabilityType: data.doctorEvaluation.disabilityType,
+                    disabilityPercentage: data.doctorEvaluation.disabilityPercentage,
+                    notes: data.doctorEvaluation.notes || '',
+                })
+            } else if (data.disabilityType) {
+                setForm((f) => ({
+                    ...f,
+                    disabilityType: f.disabilityType || data.disabilityType,
+                }))
+            }
+            if (['EVALUATION_SUBMITTED', 'ASSESSMENT_COMPLETED', 'DOCTOR_APPROVED'].includes(data.status) || data.doctorEvaluation?.submittedAt) {
+                setSubmitted(true)
+            } else {
+                setSubmitted(false)
+            }
+        } catch (err) {
+            console.error(err)
+        } finally {
+            setLoading(false)
+        }
+    }
+
     useEffect(() => {
-        doctorService.getCaseDetail(id)
-            .then((res) => {
-                const data = res.data.data
-                setCaseData(data)
-                if (data.doctorEvaluation?.disabilityType) {
-                    setForm({
-                        disabilityType: data.doctorEvaluation.disabilityType,
-                        disabilityPercentage: data.doctorEvaluation.disabilityPercentage,
-                        notes: data.doctorEvaluation.notes || '',
-                    })
-                }
-                if (['EVALUATION_SUBMITTED', 'ASSESSMENT_COMPLETED', 'DOCTOR_APPROVED'].includes(data.status) || data.doctorEvaluation?.submittedAt) {
-                    setSubmitted(true)
-                }
-            })
-            .catch(console.error)
-            .finally(() => setLoading(false))
+        fetchCaseDetail()
     }, [id])
 
     const handleFileChange = (e) => {
@@ -403,14 +416,50 @@ const CaseDetail = () => {
                     </motion.div>
                 ) : (
                     <div className="card">
-                        <h3 style={{ fontSize: '1rem', marginBottom: '6px' }}>Medical Evaluation</h3>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+                            <h3 style={{ fontSize: '1rem', margin: 0 }}>Medical Evaluation</h3>
+                            <button
+                                type="button"
+                                className="btn btn-ghost btn-sm"
+                                onClick={fetchCaseDetail}
+                                title="Sync latest status from DB"
+                                style={{ fontSize: '12px', padding: '4px 8px', display: 'flex', alignItems: 'center', gap: '4px', color: 'var(--color-slate-500)' }}
+                            >
+                                <RefreshCw size={13} /> Sync DB State
+                            </button>
+                        </div>
                         <p style={{ fontSize: '13.5px', color: 'var(--color-slate-400)', marginBottom: '20px' }}>
                             Complete this form after the physical assessment. This information will be used for the final certificate.
                         </p>
 
                         {(() => {
-                            const isScheduled = caseData.status === 'ASSESSMENT_SCHEDULED'
-                            const isFuture = caseData.assessmentDate && new Date(caseData.assessmentDate).getTime() > Date.now()
+                            const isScheduled = !!caseData.assessmentDate || ['ASSESSMENT_SCHEDULED', 'EVALUATION_SUBMITTED', 'ASSESSMENT_COMPLETED', 'DOCTOR_APPROVED'].includes(caseData.status)
+
+                            const getTargetTimestamp = (dateVal, slotVal) => {
+                                if (!dateVal) return null
+                                let d = new Date(dateVal)
+                                if (isNaN(d.getTime())) return null
+
+                                if (slotVal && typeof slotVal === 'string') {
+                                    const timeMatch = slotVal.match(/(\d{1,2}):(\d{2})\s*(AM|PM)?/i)
+                                    if (timeMatch) {
+                                        let hour = parseInt(timeMatch[1], 10)
+                                        const min = parseInt(timeMatch[2], 10)
+                                        const period = timeMatch[3]?.toUpperCase()
+
+                                        if (period === 'PM' && hour < 12) hour += 12
+                                        if (period === 'AM' && hour === 12) hour = 0
+
+                                        const localDate = new Date(d)
+                                        localDate.setHours(hour, min, 0, 0)
+                                        return localDate.getTime()
+                                    }
+                                }
+                                return d.getTime()
+                            }
+
+                            const targetTs = getTargetTimestamp(caseData.assessmentDate, caseData.assessmentTimeSlot)
+                            const isFuture = targetTs ? targetTs > Date.now() : false
                             const isFormInactive = !isScheduled || isFuture
 
                             return (
@@ -426,7 +475,7 @@ const CaseDetail = () => {
                                                     </span>
                                                 ) : (
                                                     <span style={{ display: 'block', marginTop: '2px', color: 'var(--color-amber-800)', fontSize: '12.5px' }}>
-                                                        The physical assessment for this applicant is scheduled for <strong>{new Date(caseData.assessmentDate).toLocaleDateString('en-IN', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })} at {caseData.assessmentTimeSlot || new Date(caseData.assessmentDate).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}</strong>. The evaluation form will activate automatically when the assessment time arrives.
+                                                        Scheduled Assessment in DB: <strong>{new Date(caseData.assessmentDate).toLocaleString('en-IN', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' })}</strong> {caseData.assessmentTimeSlot ? `(${caseData.assessmentTimeSlot})` : ''}. The form unlocks automatically when this scheduled time arrives.
                                                     </span>
                                                 )}
                                             </div>
