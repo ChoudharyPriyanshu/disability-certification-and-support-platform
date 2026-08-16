@@ -80,11 +80,13 @@ const AdminCertificates = () => {
                                     </td>
                                     <td>
                                         <div style={{ display: 'flex', gap: '4px' }}>
-                                            <a href={`/verify/${cert.certificateHash}`} target="_blank" rel="noreferrer"
+                                            <a href={`/verify/${cert.certificateNumber}`} target="_blank" rel="noreferrer"
                                                 className="btn btn-ghost btn-sm" style={{ padding: '4px 8px' }}>
                                                 <Eye size={13} />
                                             </a>
-                                            <a href={certificateService.getDownloadUrl(cert._id)} download
+                                            <a href={certificateService.getDownloadUrl(cert)}
+                                                download={`certificate-${cert.certificateNumber || 'pdf'}.pdf`}
+                                                target="_blank" rel="noreferrer"
                                                 className="btn btn-ghost btn-sm" style={{ padding: '4px 8px' }}>
                                                 <Download size={13} />
                                             </a>

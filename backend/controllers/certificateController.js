@@ -4,6 +4,7 @@ const path = require('path');
 const Certificate = require('../models/Certificate');
 const Application = require('../models/Application');
 const User = require('../models/User');
+const Admin = require('../models/Admin');
 const generateCertificatePDF = require('../utils/generateCertificate');
 const blockchainService = require('../services/blockchainService');
 
@@ -274,14 +275,26 @@ const downloadCertificate = async (req, res, next) => {
 };
 
 /**
- * @desc    Verify certificate by certificateNumber or hash (Public route)
- * @route   GET /api/certificates/verify/:certificateNumber
- * @access  Public
+ * @desc    Public Certificate Verification Engine
+ * @route   GET /api/certificates/verify/:certificateId
+ * @access  Public (No Auth Required)
  */
 const verifyCertificate = async (req, res, next) => {
     try {
-        const identifier = req.params.certificateNumber || req.params.hash;
+        const rawIdentifier = req.params.certificateId || req.params.certificateNumber || req.params.hash;
 
+        // 1. Sanitize & Validate Input Identifier
+        if (!rawIdentifier || typeof rawIdentifier !== 'string' || rawIdentifier.trim().length === 0) {
+            return res.json({
+                success: false,
+                verificationStatus: 'INVALID',
+                message: 'Invalid certificate identifier provided.',
+            });
+        }
+
+        const identifier = rawIdentifier.trim();
+
+        // 2. Fetch Certificate from MongoDB
         const certificate = await Certificate.findOne({
             $or: [
                 { certificateNumber: identifier },
@@ -290,57 +303,120 @@ const verifyCertificate = async (req, res, next) => {
             ],
         })
             .populate('user', 'name')
-            .populate('issuedBy', 'name institution designation');
+            .populate('issuedBy', 'name institution designation')
+            .populate('application', 'disabilityType assignedDoctor');
 
         if (!certificate) {
             return res.json({
                 success: false,
-                verified: false,
-                message: 'Certificate not found — verification failed',
+                verificationStatus: 'NOT_FOUND',
+                message: 'Certificate not found in platform database.',
             });
         }
 
-        const rawName = certificate.user?.name || 'Applicant';
-        const maskedApplicantName = maskName(rawName);
-
-        // Optional on-chain status verification
-        let isOnChainValid = false;
-        try {
-            isOnChainValid = await blockchainService.isCertificateValidOnChain(certificate.certificateNumber);
-        } catch (e) {
-            console.warn(`[VerifyCertificate] On-chain check error: ${e.message}`);
+        // Determine assessing doctor name cleanly
+        let doctorName = 'N/A';
+        if (certificate.application && certificate.application.assignedDoctor) {
+            const doctorObj = await User.findById(certificate.application.assignedDoctor).select('name');
+            if (doctorObj) doctorName = doctorObj.name;
         }
 
-        res.json({
+        // Determine issuing authority name
+        const issuingAuthority = certificate.issuedBy?.institution || certificate.issuedBy?.name || 'Medical Authority';
+
+        // 3. Obtain stored certificate PDF and compute fresh SHA-256 hash from PDF bytes on disk
+        let freshPdfHash = null;
+        let pdfReadError = false;
+
+        if (certificate.pdfUrl) {
+            try {
+                // Ensure safe file path resolution relative to backend directory
+                const relativePdfPath = certificate.pdfUrl.startsWith('/') ? certificate.pdfUrl.slice(1) : certificate.pdfUrl;
+                const pdfPath = path.resolve(__dirname, '..', relativePdfPath);
+
+                if (fs.existsSync(pdfPath)) {
+                    const pdfBytes = fs.readFileSync(pdfPath);
+                    freshPdfHash = crypto.createHash('sha256').update(pdfBytes).digest('hex');
+                } else {
+                    pdfReadError = true;
+                }
+            } catch (err) {
+                console.error(`[VerifyCertificate] Error reading PDF file for ${certificate.certificateNumber}:`, err.message);
+                pdfReadError = true;
+            }
+        } else {
+            pdfReadError = true;
+        }
+
+        // 4. Retrieve corresponding certificate metadata from blockchain via dedicated service
+        const chainResponse = await blockchainService.fetchCertificateVerificationFromChain(certificate.certificateNumber);
+
+        // 5. Evaluate Verification Status according to exact specifications
+        let verificationStatus = 'INVALID';
+        let statusReason = '';
+
+        if (!chainResponse.available) {
+            // Case 1: RPC / Blockchain query failed or is unavailable
+            verificationStatus = 'BLOCKCHAIN_UNAVAILABLE';
+            statusReason = 'Blockchain node or RPC endpoint is temporarily unavailable.';
+        } else if (!chainResponse.exists) {
+            // Case 2: Certificate record does not exist on blockchain
+            verificationStatus = 'NOT_FOUND';
+            statusReason = 'Certificate metadata not found on blockchain registry.';
+        } else {
+            const onChainCert = chainResponse.data;
+
+            // Normalize hashes for strict lower-case hex comparison
+            const dbHash = String(certificate.certificateHash || certificate.verificationHash || '').trim().toLowerCase();
+            const chainHash = String(onChainCert.certificateHash || '').trim().toLowerCase();
+            const pdfHash = String(freshPdfHash || '').trim().toLowerCase();
+
+            if (dbHash !== chainHash) {
+                // Case 3: MongoDB certificateHash and Blockchain certificateHash do not match
+                verificationStatus = 'HASH_MISMATCH';
+                statusReason = 'Database hash does not match the immutable on-chain certificate hash.';
+            } else if (pdfReadError || !freshPdfHash || pdfHash !== chainHash) {
+                // Case 4: Fresh PDF hash does not match the on-chain hash
+                verificationStatus = 'TAMPERED';
+                statusReason = 'Certificate PDF content has been modified or corrupted.';
+            } else if (onChainCert.status === 'Revoked' || certificate.status === 'revoked') {
+                // Case 5: Certificate status is Revoked
+                verificationStatus = 'REVOKED';
+                statusReason = 'Certificate has been officially revoked by the Medical Authority.';
+            } else if (dbHash === chainHash && pdfHash === chainHash && onChainCert.status === 'Active' && certificate.status === 'active') {
+                // Case 6: Fully Verified
+                verificationStatus = 'VERIFIED';
+                statusReason = 'Certificate is authentic, valid, and verified against Polygon Amoy blockchain.';
+            } else {
+                verificationStatus = 'INVALID';
+                statusReason = 'Inconsistent certificate state detected.';
+            }
+        }
+
+        // 6. Return ONLY Safe Verification Payload (ZERO PII!)
+        return res.json({
             success: true,
-            verified: true,
-            message: 'Certificate verified successfully',
-            data: {
-                certificateNumber: certificate.certificateNumber,
-                issuedDate: certificate.issuedDate,
-                status: certificate.status || 'active',
-                maskedApplicantName,
-                holderName: maskedApplicantName,
-                disabilityType: certificate.disabilityType,
-                disabilityPercentage: certificate.disabilityPercentage,
-                verificationHash: certificate.verificationHash || certificate.certificateHash,
-                certificateHash: certificate.certificateHash,
-                validUntil: certificate.validUntil,
-                issuedBy: certificate.issuedBy?.name,
-                institution: certificate.issuedBy?.institution,
-                blockchainTxHash: certificate.transactionHash || certificate.blockchainTxHash,
-                transactionHash: certificate.transactionHash || certificate.blockchainTxHash,
-                contractAddress: certificate.contractAddress,
-                blockchainStatus: certificate.blockchainStatus,
-                blockchainNetwork: certificate.blockchainNetwork,
-                blockchainBlockNumber: certificate.blockchainBlockNumber,
-                certificateVersion: certificate.certificateVersion,
-                isOnChain: certificate.blockchainStatus === 'CONFIRMED' || isOnChainValid,
-                isOnChainValid,
-            },
+            verificationStatus,
+            message: statusReason,
+            certificateId: certificate.certificateNumber,
+            disabilityCategory: certificate.disabilityType,
+            disabilityPercentage: certificate.disabilityPercentage,
+            issueDate: certificate.issuedDate,
+            issuingAuthority,
+            assessingDoctor: doctorName,
+            blockchainStatus: certificate.blockchainStatus || 'CONFIRMED',
+            transactionHash: certificate.transactionHash || certificate.blockchainTxHash,
+            contractAddress: certificate.contractAddress || process.env.CONTRACT_ADDRESS,
+            blockchainNetwork: certificate.blockchainNetwork || 'polygon-amoy',
+            version: certificate.certificateVersion || 1,
         });
     } catch (error) {
-        next(error);
+        console.error('[VerifyCertificate] Unexpected error during verification:', error);
+        return res.status(500).json({
+            success: false,
+            verificationStatus: 'INVALID',
+            message: 'Internal server error during verification process.',
+        });
     }
 };
 

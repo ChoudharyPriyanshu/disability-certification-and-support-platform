@@ -94,15 +94,17 @@ const MyCertificates = () => {
                             {/* Actions */}
                             <div style={{ display: 'flex', gap: '10px' }}>
                                 <a
-                                    href={certificateService.getDownloadUrl(cert._id)}
-                                    download
+                                    href={certificateService.getDownloadUrl(cert)}
+                                    download={`certificate-${cert.certificateNumber || 'pdf'}.pdf`}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
                                     className="btn btn-primary btn-sm"
                                     style={{ textDecoration: 'none' }}
                                 >
                                     <Download size={14} /> Download PDF
                                 </a>
                                 <a
-                                    href={`/verify/${cert.certificateHash}`}
+                                    href={`/verify/${cert.certificateNumber}`}
                                     target="_blank"
                                     rel="noreferrer"
                                     className="btn btn-secondary btn-sm"

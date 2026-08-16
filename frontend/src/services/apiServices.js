@@ -52,12 +52,26 @@ export const doctorService = {
     submitDecision: (id, data) => api.post(`/doctor/cases/${id}/decision`, data),
 }
 
+const BACKEND_BASE_URL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:5000';
+
 export const certificateService = {
     generate: (applicationId) => api.post(`/certificates/generate/${applicationId}`),
     getMyCertificates: () => api.get('/certificates/my'),
     getAll: () => api.get('/certificates'),
     verify: (hash) => api.get(`/certificates/verify/${hash}`),
-    getDownloadUrl: (id) => `/api/certificates/${id}/download`,
+    getDownloadUrl: (cert) => {
+        if (!cert) return '#';
+        const rawPath = typeof cert === 'string'
+            ? (cert.startsWith('/') || cert.startsWith('http') ? cert : `/uploads/certificates/certificate-${cert}.pdf`)
+            : (cert.pdfUrl || cert.pdfPath || (cert.certificateNumber ? `/uploads/certificates/certificate-${cert.certificateNumber}.pdf` : null));
+
+        if (!rawPath) return '#';
+        if (rawPath.startsWith('http://') || rawPath.startsWith('https://')) {
+            return rawPath;
+        }
+        const cleanPath = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
+        return `${BACKEND_BASE_URL}${cleanPath}`;
+    },
 }
 
 export const schemeService = {

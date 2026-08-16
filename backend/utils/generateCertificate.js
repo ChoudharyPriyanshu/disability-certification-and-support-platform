@@ -169,7 +169,8 @@ const generateCertificatePDF = async (certificateData) => {
     });
 
     // ---------- QR Code ----------
-    const verificationUrl = `${process.env.FRONTEND_URL || 'http://localhost:5173'}/verify/${certificateData.certificateNumber}`;
+    const frontendPublicUrl = process.env.FRONTEND_PUBLIC_URL || process.env.FRONTEND_URL || 'http://localhost:5173';
+    const verificationUrl = `${frontendPublicUrl}/verify/${certificateData.certificateNumber}`;
     const qrCodeDataUrl = await QRCode.toDataURL(verificationUrl, {
         width: 120,
         margin: 1,

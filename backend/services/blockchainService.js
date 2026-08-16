@@ -113,6 +113,52 @@ const getCertificateFromChain = async (certificateId) => {
 };
 
 /**
+ * Safely fetch certificate verification details from blockchain
+ * Distinguishes RPC/Network failures from contract revert/CertificateNotFound
+ * @param {string} certificateId Unique certificate identifier
+ * @returns {Promise<Object>} Verification state object { available, exists, data, error }
+ */
+const fetchCertificateVerificationFromChain = async (certificateId) => {
+    try {
+        const { contract } = getContractInstance();
+        const exists = await contract.certificateExists(certificateId);
+        if (!exists) {
+            return {
+                available: true,
+                exists: false,
+                data: null,
+            };
+        }
+
+        const cert = await contract.getCertificate(certificateId);
+        return {
+            available: true,
+            exists: true,
+            data: {
+                certificateId: cert.certificateId,
+                certificateHash: cert.certificateHash,
+                authorityId: cert.authorityId,
+                doctorId: cert.doctorId,
+                hospitalId: cert.hospitalId,
+                disabilityCategory: cert.disabilityCategory,
+                disabilityPercentage: Number(cert.disabilityPercentage),
+                issueTimestamp: Number(cert.issueTimestamp),
+                version: Number(cert.version),
+                status: Number(cert.status) === 0 ? 'Active' : 'Revoked',
+            },
+        };
+    } catch (error) {
+        console.warn(`[BlockchainService] Blockchain query failed for ${certificateId}:`, error.message);
+        return {
+            available: false,
+            exists: false,
+            error: error.message,
+            data: null,
+        };
+    }
+};
+
+/**
  * Issue certificate on Polygon Amoy blockchain
  * @param {Object} certData Non-sensitive certificate parameters
  * @returns {Promise<Object>} Transaction details & confirmation metrics
@@ -203,5 +249,6 @@ module.exports = {
     checkCertificateExistsOnChain,
     isCertificateValidOnChain,
     getCertificateFromChain,
+    fetchCertificateVerificationFromChain,
     issueCertificateOnChain,
 };
