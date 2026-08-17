@@ -66,10 +66,20 @@ app.use(errorHandler);
 // --------------- Database & Server ---------------
 const PORT = process.env.PORT || 5000;
 
+const blockchainService = require('./services/blockchainService');
+
 mongoose
     .connect(process.env.MONGO_URI)
-    .then(() => {
+    .then(async () => {
         console.log('✓ MongoDB connected successfully');
+
+        // Validate Polygon Amoy Blockchain Network & Contract Configuration
+        try {
+            await blockchainService.validateBlockchainConfig();
+        } catch (chainErr) {
+            console.warn('⚠️ Blockchain config validation warning:', chainErr.message);
+        }
+
         app.listen(PORT, () => {
             console.log(`✓ Server running on port ${PORT}`);
             console.log(`  Environment: ${process.env.NODE_ENV}`);

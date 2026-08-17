@@ -73,7 +73,7 @@ const certificateSchema = new mongoose.Schema(
         },
         blockchainStatus: {
             type: String,
-            enum: ['NONE', 'PENDING', 'CONFIRMED', 'FAILED'],
+            enum: ['NONE', 'PENDING', 'CONFIRMED', 'FAILED', 'REVOKED'],
             default: 'NONE',
         },
         blockchainNetwork: {

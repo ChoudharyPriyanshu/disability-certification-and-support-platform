@@ -54,6 +54,37 @@ const getContractInstance = () => {
 };
 
 /**
+ * Validate RPC connectivity, Chain ID (80002 for Polygon Amoy), and contract deployment at startup
+ */
+const validateBlockchainConfig = async () => {
+    try {
+        const { provider, wallet, contractAddress } = getContractInstance();
+        console.log('[BlockchainService] 🔍 Validating Polygon Amoy network & contract configuration...');
+
+        const network = await provider.getNetwork();
+        const chainId = Number(network.chainId);
+        console.log(`[BlockchainService] Connected Network Chain ID: ${chainId} (${network.name})`);
+
+        if (chainId !== 80002) {
+            console.warn(`[BlockchainService] ⚠️ Warning: Connected Chain ID (${chainId}) is not Polygon Amoy (80002).`);
+        }
+
+        const code = await provider.getCode(contractAddress);
+        if (code === '0x' || code === '0x0') {
+            throw new Error(`No smart contract bytecode deployed at CONTRACT_ADDRESS ${contractAddress}`);
+        }
+
+        const balance = await provider.getBalance(wallet.address);
+        console.log(`[BlockchainService] Wallet Address: ${wallet.address} | Balance: ${ethers.formatEther(balance)} MATIC`);
+        console.log(`[BlockchainService] ✅ Smart Contract verified at: ${contractAddress}`);
+        return { valid: true, chainId, contractAddress, walletAddress: wallet.address };
+    } catch (error) {
+        console.error('❌ [BlockchainService] Configuration validation failed:', error.message);
+        return { valid: false, error: error.message };
+    }
+};
+
+/**
  * Check if certificate exists on-chain
  * @param {string} certificateId Unique certificate identifier
  * @returns {Promise<boolean>}
@@ -244,11 +275,50 @@ const issueCertificateOnChain = async (certData) => {
     };
 };
 
+/**
+ * Revoke certificate on-chain
+ * @param {string} certificateId Unique certificate identifier
+ * @returns {Promise<Object>} Transaction details & confirmation metrics
+ */
+const revokeCertificateOnChain = async (certificateId) => {
+    const sanitizedId = String(certificateId || '').trim();
+    if (!sanitizedId) {
+        throw new Error('certificateId is required for revocation.');
+    }
+
+    console.log(`[BlockchainService] Initiating on-chain revocation for Certificate ID: ${sanitizedId}`);
+
+    const { contract, contractAddress } = getContractInstance();
+
+    // Check if certificate exists on-chain
+    const exists = await contract.certificateExists(sanitizedId);
+    if (!exists) {
+        throw new Error(`Certificate ${sanitizedId} does not exist on-chain.`);
+    }
+
+    // Submit revocation transaction
+    const tx = await contract.revokeCertificate(sanitizedId);
+    console.log(`[BlockchainService] Revocation transaction submitted! Hash: ${tx.hash}. Waiting for block confirmation...`);
+
+    const receipt = await tx.wait(1);
+    console.log(`[BlockchainService] 🎉 Revocation transaction confirmed in block ${receipt.blockNumber}!`);
+
+    return {
+        success: true,
+        transactionHash: receipt.hash,
+        contractAddress,
+        blockNumber: receipt.blockNumber,
+        network: process.env.BLOCKCHAIN_NETWORK || 'polygon-amoy',
+    };
+};
+
 module.exports = {
     getContractInstance,
+    validateBlockchainConfig,
     checkCertificateExistsOnChain,
     isCertificateValidOnChain,
     getCertificateFromChain,
     fetchCertificateVerificationFromChain,
     issueCertificateOnChain,
+    revokeCertificateOnChain,
 };

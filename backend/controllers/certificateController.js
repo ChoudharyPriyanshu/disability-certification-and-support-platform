@@ -8,6 +8,9 @@ const Admin = require('../models/Admin');
 const generateCertificatePDF = require('../utils/generateCertificate');
 const blockchainService = require('../services/blockchainService');
 
+// In-memory mutex lock map to prevent concurrent duplicate generation requests for the same applicationId
+const activeGenerations = new Set();
+
 const maskName = (name) => {
     if (!name || typeof name !== 'string') return 'N/A';
     return name
@@ -26,6 +29,18 @@ const maskName = (name) => {
  * @access  Private (Admin / Medical Authority)
  */
 const generateCertificate = async (req, res, next) => {
+    const applicationId = req.params.applicationId;
+
+    // Concurrency Lock Check: Prevent simultaneous duplicate requests for same application
+    if (activeGenerations.has(applicationId)) {
+        return res.status(429).json({
+            success: false,
+            message: 'Certificate generation is already in progress for this application. Please wait.',
+        });
+    }
+
+    activeGenerations.add(applicationId);
+
     try {
         // 1. Verify user authorization (Admin / Medical Authority)
         if (req.user.role !== 'ADMIN') {
@@ -36,7 +51,7 @@ const generateCertificate = async (req, res, next) => {
         }
 
         // 2. Retrieve application
-        const application = await Application.findById(req.params.applicationId)
+        const application = await Application.findById(applicationId)
             .populate('applicant', 'name email dateOfBirth gender address')
             .populate('assignedDoctor', 'name specialization institution');
 
@@ -215,6 +230,70 @@ const generateCertificate = async (req, res, next) => {
     } catch (error) {
         console.error('[CertificateController] Error generating certificate:', error);
         next(error);
+    } finally {
+        activeGenerations.delete(applicationId);
+    }
+};
+
+/**
+ * @desc    Revoke certificate on blockchain and update database status
+ * @route   PUT /api/certificates/:id/revoke
+ * @access  Private (Admin / Medical Authority)
+ */
+const revokeCertificate = async (req, res, next) => {
+    try {
+        if (req.user.role !== 'ADMIN') {
+            return res.status(403).json({
+                success: false,
+                message: 'Not authorized: Only Medical Authority / Admin can revoke certificates',
+            });
+        }
+
+        const certificate = await Certificate.findById(req.params.id);
+        if (!certificate) {
+            return res.status(404).json({
+                success: false,
+                message: 'Certificate not found',
+            });
+        }
+
+        if (certificate.status === 'revoked') {
+            return res.status(400).json({
+                success: false,
+                message: 'Certificate is already revoked',
+                data: certificate,
+            });
+        }
+
+        console.log(`[CertificateController] Revoking certificate ${certificate.certificateNumber} on-chain...`);
+
+        // Revoke on-chain via BlockchainService
+        let txResult;
+        try {
+            txResult = await blockchainService.revokeCertificateOnChain(certificate.certificateNumber);
+        } catch (chainErr) {
+            console.error(`[CertificateController] On-chain revocation failed for ${certificate.certificateNumber}:`, chainErr.message);
+            return res.status(500).json({
+                success: false,
+                message: `Blockchain revocation failed: ${chainErr.message}`,
+            });
+        }
+
+        // Update MongoDB status (preserve records, do NOT delete!)
+        certificate.status = 'revoked';
+        certificate.blockchainStatus = 'REVOKED';
+        await certificate.save();
+
+        console.log(`[CertificateController] 🎉 Certificate ${certificate.certificateNumber} successfully revoked! Tx: ${txResult.transactionHash}`);
+
+        return res.json({
+            success: true,
+            message: 'Certificate successfully revoked on blockchain and registry',
+            data: certificate,
+        });
+    } catch (error) {
+        console.error('[CertificateController] Error revoking certificate:', error);
+        next(error);
     }
 };
 
@@ -330,11 +409,15 @@ const verifyCertificate = async (req, res, next) => {
 
         if (certificate.pdfUrl) {
             try {
-                // Ensure safe file path resolution relative to backend directory
+                // Path Traversal Security Check: Ensure safe file path resolution relative to uploads directory
+                const baseUploadsDir = path.resolve(__dirname, '..', 'uploads');
                 const relativePdfPath = certificate.pdfUrl.startsWith('/') ? certificate.pdfUrl.slice(1) : certificate.pdfUrl;
                 const pdfPath = path.resolve(__dirname, '..', relativePdfPath);
 
-                if (fs.existsSync(pdfPath)) {
+                if (!pdfPath.startsWith(baseUploadsDir)) {
+                    console.error(`[VerifyCertificate] Path traversal blocked for path: ${pdfPath}`);
+                    pdfReadError = true;
+                } else if (fs.existsSync(pdfPath)) {
                     const pdfBytes = fs.readFileSync(pdfPath);
                     freshPdfHash = crypto.createHash('sha256').update(pdfBytes).digest('hex');
                 } else {
@@ -444,6 +527,7 @@ const getAllCertificates = async (req, res, next) => {
 
 module.exports = {
     generateCertificate,
+    revokeCertificate,
     getMyCertificates,
     downloadCertificate,
     verifyCertificate,

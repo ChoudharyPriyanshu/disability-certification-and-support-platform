@@ -1,0 +1,12 @@
+# Node & Environment
+node_modules/
+.env
+.env.*
+!.env.example
+*.log
+
+# OS & IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
