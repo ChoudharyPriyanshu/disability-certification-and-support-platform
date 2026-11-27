@@ -253,7 +253,52 @@ const CaseDetail = () => {
                             </div>
                         )}
 
-                        {decisionMode ? (
+                        {caseData.documentsApprovedByDoctor ? (
+                            <div style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: '10px',
+                                padding: '14px 16px',
+                                borderRadius: '8px',
+                                background: 'var(--color-green-50)',
+                                border: '1px solid var(--color-green-200)',
+                                color: 'var(--color-green-800)',
+                                fontWeight: 600,
+                                fontSize: '14px',
+                            }}>
+                                <CheckCircle size={18} color="var(--color-green-700)" style={{ flexShrink: 0 }} />
+                                <span>Documents Approved</span>
+                            </div>
+                        ) : decisionMode === 'APPROVE' ? (
+                            <div className="card-inset" style={{ padding: '16px', background: 'var(--color-amber-50, #fffbeb)', borderRadius: '8px', border: '1px solid var(--color-amber-200, #fde68a)' }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13.5px', fontWeight: 700, color: 'var(--color-amber-900, #78350f)', marginBottom: '6px' }}>
+                                    <AlertCircle size={16} color="var(--color-amber-700, #b45309)" style={{ flexShrink: 0 }} />
+                                    Confirm Document Approval
+                                </div>
+                                <p style={{ fontSize: '13px', color: 'var(--color-amber-800, #92400e)', margin: '0 0 14px', lineHeight: 1.5 }}>
+                                    Are you sure you want to approve these documents? Once approved, you will no longer be able to request more documents or reject this case at the document review stage.
+                                </p>
+                                <div style={{ display: 'flex', gap: '10px' }}>
+                                    <button
+                                        type="button"
+                                        className="btn btn-secondary btn-sm"
+                                        onClick={() => setDecisionMode('')}
+                                        disabled={decisionLoading}
+                                    >
+                                        Cancel
+                                    </button>
+                                    <button
+                                        type="button"
+                                        className="btn btn-primary btn-sm"
+                                        onClick={() => handleDoctorDecision('APPROVE')}
+                                        disabled={decisionLoading}
+                                        style={{ flex: 1, justifyContent: 'center' }}
+                                    >
+                                        {decisionLoading ? <span className="spinner spinner-sm" /> : 'Yes, Approve Documents'}
+                                    </button>
+                                </div>
+                            </div>
+                        ) : decisionMode ? (
                             <div className="card-inset" style={{ padding: '16px', background: 'var(--color-white)', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
                                 <div style={{ fontSize: '13px', fontWeight: 700, color: decisionMode === 'FINAL_REJECT' ? 'var(--color-danger)' : 'var(--color-blue-800)', marginBottom: '8px' }}>
                                     {decisionMode === 'FINAL_REJECT' ? 'Final Reject Case' : 'Request Additional Documents from Applicant'}
@@ -296,7 +341,7 @@ const CaseDetail = () => {
                                     type="button"
                                     className="btn btn-secondary"
                                     style={{ justifyContent: 'center', borderColor: 'var(--color-green-600)', color: 'var(--color-green-700)', background: 'var(--color-green-50)', fontSize: '12.5px', padding: '10px 8px' }}
-                                    onClick={() => handleDoctorDecision('APPROVE')}
+                                    onClick={() => setDecisionMode('APPROVE')}
                                     disabled={decisionLoading}
                                 >
                                     <CheckCircle size={15} /> Approve Documents
@@ -304,7 +349,14 @@ const CaseDetail = () => {
                                 <button
                                     type="button"
                                     className="btn btn-secondary"
-                                    style={{ justifyContent: 'center', borderColor: 'var(--color-blue-400)', color: 'var(--color-blue-700)', background: 'var(--color-blue-50)', fontSize: '12.5px', padding: '10px 8px' }}
+                                    style={{
+                                        justifyContent: 'center',
+                                        borderColor: 'var(--color-blue-400)',
+                                        color: 'var(--color-blue-700)',
+                                        background: 'var(--color-blue-50)',
+                                        fontSize: '12.5px',
+                                        padding: '10px 8px',
+                                    }}
                                     onClick={() => setDecisionMode('REQUEST_DOCUMENTS')}
                                     disabled={decisionLoading}
                                 >
@@ -313,7 +365,11 @@ const CaseDetail = () => {
                                 <button
                                     type="button"
                                     className="btn btn-danger"
-                                    style={{ justifyContent: 'center', fontSize: '12.5px', padding: '10px 8px' }}
+                                    style={{
+                                        justifyContent: 'center',
+                                        fontSize: '12.5px',
+                                        padding: '10px 8px',
+                                    }}
                                     onClick={() => setDecisionMode('FINAL_REJECT')}
                                     disabled={decisionLoading}
                                 >

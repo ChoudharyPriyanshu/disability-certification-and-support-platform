@@ -93,7 +93,7 @@ const LandingPage = () => {
                         Verify Certificate
                     </Link>
                     <Link to="/login" className="btn btn-secondary btn-sm">Sign In</Link>
-                    <Link to="/register" className="btn btn-primary btn-sm">Get Started</Link>
+                    <Link to="/get-started" className="btn btn-primary btn-sm">Get Started</Link>
                 </div>
             </nav>
 

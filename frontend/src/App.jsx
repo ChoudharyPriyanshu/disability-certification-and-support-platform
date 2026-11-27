@@ -6,6 +6,7 @@ import ProtectedRoute from './components/ProtectedRoute'
 // Auth pages
 import Login from './pages/auth/Login'
 import Register from './pages/auth/Register'
+import GetStarted from './pages/auth/GetStarted'
 import ChangePassword from './pages/auth/ChangePassword'
 
 // PwD user pages
@@ -56,6 +57,7 @@ const App = () => {
 
           {/* Auth */}
           <Route path="/login" element={<Login />} />
+          <Route path="/get-started" element={<GetStarted />} />
           <Route path="/register" element={<Register />} />
 
           {/* Public */}
