@@ -144,6 +144,15 @@ const applicationSchema = new mongoose.Schema(
         },
         assessmentDate: Date,
         assessmentTimeSlot: String,
+        rescheduleRequest: {
+            requested: { type: Boolean, default: false },
+            requestedAt: Date,
+            requestedBy: {
+                type: mongoose.Schema.Types.ObjectId,
+                ref: 'Doctor',
+            },
+            reason: String,
+        },
 
         // Doctor evaluation
         doctorEvaluation: {

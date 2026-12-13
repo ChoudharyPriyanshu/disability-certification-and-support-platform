@@ -644,7 +644,8 @@ const scheduleAssessment = async (req, res, next) => {
             });
         }
 
-        if (!['DOCTOR_ASSIGNED', 'SECONDARY_REVIEW'].includes(application.status)) {
+        const canReschedule = application.status === 'ASSESSMENT_SCHEDULED' && application.rescheduleRequest?.requested;
+        if (!['DOCTOR_ASSIGNED', 'SECONDARY_REVIEW'].includes(application.status) && !canReschedule) {
             return res.status(400).json({
                 success: false,
                 message: `Cannot schedule assessment — current status: ${application.status}`,
@@ -683,10 +684,11 @@ const scheduleAssessment = async (req, res, next) => {
 
         application.assessmentDate = scheduledTime;
         application.assessmentTimeSlot = assessmentTimeSlot || scheduledTime.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+        application.rescheduleRequest = { requested: false };
         application.status = 'ASSESSMENT_SCHEDULED';
         application._statusChangedBy = req.user._id;
         application._statusChangedByRole = req.user.role;
-        application._statusRemarks = `Assessment scheduled for ${scheduledTime.toLocaleDateString('en-IN')} (${application.assessmentTimeSlot})`;
+        application._statusRemarks = `${canReschedule ? 'Assessment rescheduled' : 'Assessment scheduled'} for ${scheduledTime.toLocaleDateString('en-IN')} (${application.assessmentTimeSlot})`;
         await application.save();
 
         res.json({

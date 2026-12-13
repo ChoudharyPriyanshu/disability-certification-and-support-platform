@@ -1,5 +1,28 @@
 const Application = require('../models/Application');
 
+const getAssessmentTimestamp = (dateVal, slotVal) => {
+    if (!dateVal) return null;
+    const d = new Date(dateVal);
+    if (isNaN(d.getTime())) return null;
+
+    if (slotVal && typeof slotVal === 'string') {
+        const timeMatch = slotVal.match(/(\d{1,2}):(\d{2})\s*(AM|PM)?/i);
+        if (timeMatch) {
+            let hour = parseInt(timeMatch[1], 10);
+            const min = parseInt(timeMatch[2], 10);
+            const period = timeMatch[3]?.toUpperCase();
+
+            if (period === 'PM' && hour < 12) hour += 12;
+            if (period === 'AM' && hour === 12) hour = 0;
+
+            const localDate = new Date(d);
+            localDate.setHours(hour, min, 0, 0);
+            return localDate.getTime();
+        }
+    }
+    return d.getTime();
+};
+
 /**
  * @desc    Get doctor's assigned cases
  * @route   GET /api/doctor/cases
@@ -87,29 +110,6 @@ const submitEvaluation = async (req, res, next) => {
                 message: `Cannot submit evaluation — physical assessment must be scheduled first by the Medical Authority (Current status: ${application.status})`,
             });
         }
-
-const getAssessmentTimestamp = (dateVal, slotVal) => {
-    if (!dateVal) return null;
-    let d = new Date(dateVal);
-    if (isNaN(d.getTime())) return null;
-
-    if (slotVal && typeof slotVal === 'string') {
-        const timeMatch = slotVal.match(/(\d{1,2}):(\d{2})\s*(AM|PM)?/i);
-        if (timeMatch) {
-            let hour = parseInt(timeMatch[1], 10);
-            const min = parseInt(timeMatch[2], 10);
-            const period = timeMatch[3]?.toUpperCase();
-
-            if (period === 'PM' && hour < 12) hour += 12;
-            if (period === 'AM' && hour === 12) hour = 0;
-
-            const localDate = new Date(d);
-            localDate.setHours(hour, min, 0, 0);
-            return localDate.getTime();
-        }
-    }
-    return d.getTime();
-};
 
         // Check if scheduled physical assessment date/time has arrived
         if (application.assessmentDate) {
@@ -362,10 +362,86 @@ const submitDoctorDecision = async (req, res, next) => {
     }
 };
 
+/**
+ * @desc    Request Medical Authority to reschedule a past-due assessment
+ * @route   POST /api/doctor/cases/:id/request-reschedule
+ * @access  Private (Doctor)
+ */
+const requestReschedule = async (req, res, next) => {
+    try {
+        const { reason } = req.body;
+        const application = await Application.findById(req.params.id);
+
+        if (!application) {
+            return res.status(404).json({
+                success: false,
+                message: 'Case not found',
+            });
+        }
+
+        if (!application.assignedDoctor || application.assignedDoctor.toString() !== req.user._id.toString()) {
+            return res.status(403).json({
+                success: false,
+                message: 'Not authorized for this case',
+            });
+        }
+
+        if (application.status !== 'ASSESSMENT_SCHEDULED' || !application.assessmentDate) {
+            return res.status(400).json({
+                success: false,
+                message: 'Reschedule can only be requested for a scheduled assessment',
+            });
+        }
+
+        const targetTimestamp = getAssessmentTimestamp(application.assessmentDate, application.assessmentTimeSlot);
+        if (!targetTimestamp || targetTimestamp > Date.now()) {
+            return res.status(400).json({
+                success: false,
+                message: 'Reschedule can only be requested after the scheduled assessment date and time has passed',
+            });
+        }
+
+        const trimmedReason = (reason || '').trim();
+        if (!trimmedReason) {
+            return res.status(400).json({
+                success: false,
+                message: 'Please provide a reason for requesting a reschedule',
+            });
+        }
+
+        application.rescheduleRequest = {
+            requested: true,
+            requestedAt: new Date(),
+            requestedBy: req.user._id,
+            reason: trimmedReason,
+        };
+        application.statusHistory.push({
+            status: application.status,
+            changedBy: req.user._id,
+            changedByRole: 'DOCTOR',
+            changedByModel: 'Doctor',
+            remarks: `Doctor requested assessment reschedule: ${trimmedReason}`,
+            timestamp: new Date(),
+            changedAt: new Date(),
+        });
+
+        await application.save();
+
+        res.json({
+            success: true,
+            message: 'Reschedule request sent to Medical Authority',
+            data: application,
+        });
+    } catch (error) {
+        next(error);
+    }
+};
+
 module.exports = {
     getAssignedCases,
     getCaseDetail,
     submitEvaluation,
     verifyDocument,
     submitDoctorDecision,
+    requestReschedule,
 };

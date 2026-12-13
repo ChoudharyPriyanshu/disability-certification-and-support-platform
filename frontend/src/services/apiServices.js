@@ -50,6 +50,7 @@ export const doctorService = {
     },
     verifyDocument: (id, docId, data) => api.put(`/doctor/cases/${id}/documents/${docId}/verify`, data),
     submitDecision: (id, data) => api.post(`/doctor/cases/${id}/decision`, data),
+    requestReschedule: (id, data) => api.post(`/doctor/cases/${id}/request-reschedule`, data),
 }
 
 const BACKEND_BASE_URL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:5000';

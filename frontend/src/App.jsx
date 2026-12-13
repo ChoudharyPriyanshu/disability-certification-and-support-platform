@@ -120,10 +120,10 @@ const App = () => {
 
           {/* Doctor */}
           <Route path="/doctor/dashboard" element={
-            <ProtectedRoute roles={['DOCTOR']}><DoctorDashboard /></ProtectedRoute>
+            <ProtectedRoute roles={['DOCTOR']}><DoctorDashboard showCases={false} /></ProtectedRoute>
           } />
           <Route path="/doctor/cases" element={
-            <ProtectedRoute roles={['DOCTOR']}><DoctorDashboard /></ProtectedRoute>
+            <ProtectedRoute roles={['DOCTOR']}><DoctorDashboard showCases={true} /></ProtectedRoute>
           } />
           <Route path="/doctor/cases/:id" element={
             <ProtectedRoute roles={['DOCTOR']}><CaseDetail /></ProtectedRoute>

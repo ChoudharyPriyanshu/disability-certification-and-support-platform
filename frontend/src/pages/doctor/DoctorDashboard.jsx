@@ -12,7 +12,7 @@ const BADGE_MAP = {
     REJECTED: 'badge-rejected', DOCTOR_REJECTED: 'badge-rejected',
 }
 
-const DoctorDashboard = () => {
+const DoctorDashboard = ({ showCases = false }) => {
     const [cases, setCases] = useState([])
     const [loading, setLoading] = useState(true)
 
@@ -30,7 +30,10 @@ const DoctorDashboard = () => {
     const rejected = cases.filter((c) => rejectedStatuses.includes(c.status))
 
     return (
-        <DashboardLayout pageTitle="Doctor Dashboard" pageSubtitle="Your assigned assessment cases">
+        <DashboardLayout
+            pageTitle={showCases ? 'Assigned Cases' : 'Doctor Dashboard'}
+            pageSubtitle={showCases ? 'All assessment cases assigned to you' : 'Overview of your assessment cases'}
+        >
             <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
                 {/* Stats */}
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '16px' }}>
@@ -52,46 +55,47 @@ const DoctorDashboard = () => {
                     ))}
                 </div>
 
-                {/* Cases list */}
-                <div className="card">
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
-                        <h3 style={{ fontSize: '1rem' }}>Assigned Cases</h3>
-                        <Link to="/doctor/cases" className="btn btn-ghost btn-sm">View all</Link>
-                    </div>
-                    {loading ? (
-                        <div style={{ display: 'flex', justifyContent: 'center', padding: '40px' }}><div className="spinner" /></div>
-                    ) : cases.length === 0 ? (
-                        <div className="empty-state" style={{ padding: '40px' }}>
-                            <Stethoscope size={40} className="empty-state-icon" />
-                            <h3>No cases assigned yet</h3>
-                            <p style={{ fontSize: '14px' }}>Cases will appear here when assigned by the medical authority.</p>
+                {/* Cases list (only on /doctor/cases) */}
+                {showCases && (
+                    <div className="card">
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
+                            <h3 style={{ fontSize: '1rem' }}>Assigned Cases</h3>
                         </div>
-                    ) : (
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                            {cases.slice(0, 5).map((c) => (
-                                <Link key={c._id} to={`/doctor/cases/${c._id}`} style={{ textDecoration: 'none' }}>
-                                    <div className="card-inset" style={{ display: 'flex', alignItems: 'center', gap: '12px', cursor: 'pointer', transition: 'box-shadow 0.15s' }}
-                                        onMouseEnter={(e) => e.currentTarget.style.boxShadow = 'var(--shadow-sm)'}
-                                        onMouseLeave={(e) => e.currentTarget.style.boxShadow = 'none'}>
-                                        <div style={{ flex: 1 }}>
-                                            <div style={{ fontWeight: 600, fontSize: '13.5px', color: 'var(--color-slate-800)', marginBottom: '2px' }}>
-                                                {c.applicantName}
+                        {loading ? (
+                            <div style={{ display: 'flex', justifyContent: 'center', padding: '40px' }}><div className="spinner" /></div>
+                        ) : cases.length === 0 ? (
+                            <div className="empty-state" style={{ padding: '40px' }}>
+                                <Stethoscope size={40} className="empty-state-icon" />
+                                <h3>No cases assigned yet</h3>
+                                <p style={{ fontSize: '14px' }}>Cases will appear here when assigned by the medical authority.</p>
+                            </div>
+                        ) : (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                                {cases.map((c) => (
+                                    <Link key={c._id} to={`/doctor/cases/${c._id}`} style={{ textDecoration: 'none' }}>
+                                        <div className="card-inset" style={{ display: 'flex', alignItems: 'center', gap: '12px', cursor: 'pointer', transition: 'box-shadow 0.15s' }}
+                                            onMouseEnter={(e) => e.currentTarget.style.boxShadow = 'var(--shadow-sm)'}
+                                            onMouseLeave={(e) => e.currentTarget.style.boxShadow = 'none'}>
+                                            <div style={{ flex: 1 }}>
+                                                <div style={{ fontWeight: 600, fontSize: '13.5px', color: 'var(--color-slate-800)', marginBottom: '2px' }}>
+                                                    {c.applicantName}
+                                                </div>
+                                                <div style={{ fontSize: '12px', color: 'var(--color-slate-400)' }}>
+                                                    {c.disabilityType}
+                                                    {c.assessmentDate && ` · Assessment: ${new Date(c.assessmentDate).toLocaleDateString('en-IN')}`}
+                                                </div>
                                             </div>
-                                            <div style={{ fontSize: '12px', color: 'var(--color-slate-400)' }}>
-                                                {c.disabilityType}
-                                                {c.assessmentDate && ` · Assessment: ${new Date(c.assessmentDate).toLocaleDateString('en-IN')}`}
-                                            </div>
+                                            <span className={`badge ${BADGE_MAP[c.status] || 'badge-assigned'}`}>
+                                                {['EVALUATION_SUBMITTED', 'ASSESSMENT_COMPLETED', 'DOCTOR_APPROVED'].includes(c.status) ? 'Submitted' : c.status?.replace(/_/g, ' ')}
+                                            </span>
+                                            <ChevronRight size={15} color="var(--color-slate-400)" />
                                         </div>
-                                        <span className={`badge ${BADGE_MAP[c.status] || 'badge-assigned'}`}>
-                                            {['EVALUATION_SUBMITTED', 'ASSESSMENT_COMPLETED', 'DOCTOR_APPROVED'].includes(c.status) ? 'Submitted' : c.status?.replace(/_/g, ' ')}
-                                        </span>
-                                        <ChevronRight size={15} color="var(--color-slate-400)" />
-                                    </div>
-                                </Link>
-                            ))}
-                        </div>
-                    )}
-                </div>
+                                    </Link>
+                                ))}
+                            </div>
+                        )}
+                    </div>
+                )}
             </div>
         </DashboardLayout>
     )

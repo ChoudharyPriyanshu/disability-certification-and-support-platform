@@ -164,10 +164,11 @@ const AdminApplicationDetail = () => {
     const isReceivedStage = ['SUBMITTED', 'UNDER_REVIEW'].includes(app.status)
     const isDocApprovedByDoctor = app.documentsApprovedByDoctor === true
     const isAssignedDoctorStage = ['DOCTOR_ASSIGNED', 'SECONDARY_REVIEW'].includes(app.status)
+    const isRescheduleRequested = app.status === 'ASSESSMENT_SCHEDULED' && app.rescheduleRequest?.requested === true
 
     const canReview = app.status === 'SUBMITTED'
     const canAssign = isReceivedStage
-    const canSchedule = isAssignedDoctorStage && isDocApprovedByDoctor
+    const canSchedule = (isAssignedDoctorStage && isDocApprovedByDoctor) || isRescheduleRequested
     const canApprove = isDoctorApproved
     const canReject = (isReceivedStage && !app.assignedDoctor) || isDoctorApproved
     const canGenCert = isApproved
@@ -517,8 +518,23 @@ const AdminApplicationDetail = () => {
                         <div className="card" style={{ border: '1.5px solid var(--color-blue-200)', background: 'linear-gradient(to bottom, #ffffff, #f8fafc)' }}>
                             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '12px' }}>
                                 <Calendar size={18} color="var(--color-blue-700)" />
-                                <h3 style={{ fontSize: '15px', color: 'var(--color-slate-900)' }}>Schedule Assessment</h3>
+                                <h3 style={{ fontSize: '15px', color: 'var(--color-slate-900)' }}>
+                                    {isRescheduleRequested ? 'Reschedule Assessment' : 'Schedule Assessment'}
+                                </h3>
                             </div>
+
+                            {/* Doctor Reschedule Request Notice */}
+                            {isRescheduleRequested && (
+                                <div style={{ fontSize: '12.5px', color: 'var(--color-amber-900)', background: 'var(--color-amber-50)', padding: '10px 12px', borderRadius: '6px', border: '1px solid var(--color-amber-200)', marginBottom: '14px', display: 'flex', alignItems: 'flex-start', gap: '8px', lineHeight: 1.4 }}>
+                                    <AlertCircle size={16} color="var(--color-amber-700)" style={{ flexShrink: 0, marginTop: '2px' }} />
+                                    <div>
+                                        <strong>Doctor Requested Reschedule:</strong> Dr. {app.assignedDoctor?.name || 'Doctor'} requested a new assessment date because the previous date passed.
+                                        {app.rescheduleRequest?.reason && (
+                                            <div style={{ marginTop: '4px', fontStyle: 'italic' }}>Reason: "{app.rescheduleRequest.reason}"</div>
+                                        )}
+                                    </div>
+                                </div>
+                            )}
 
                             {/* Pending Doctor Approval Notice */}
                             {app.revisionCount > 0 && !app.documentsApprovedByDoctor && (
