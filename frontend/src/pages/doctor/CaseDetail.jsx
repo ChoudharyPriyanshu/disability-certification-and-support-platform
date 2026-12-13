@@ -43,7 +43,7 @@ const CaseDetail = () => {
                     disabilityType: f.disabilityType || data.disabilityType,
                 }))
             }
-            if (['EVALUATION_SUBMITTED', 'ASSESSMENT_COMPLETED', 'DOCTOR_APPROVED'].includes(data.status) || data.doctorEvaluation?.submittedAt) {
+            if (['EVALUATION_SUBMITTED', 'ASSESSMENT_COMPLETED', 'DOCTOR_APPROVED', 'APPROVED'].includes(data.status) || data.doctorEvaluation?.submittedAt) {
                 setSubmitted(true)
             } else {
                 setSubmitted(false)
@@ -150,7 +150,7 @@ const CaseDetail = () => {
                 <div className="card">
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
                         <h3 style={{ fontSize: '1rem', margin: 0 }}>Patient Information</h3>
-                        {(submitted || ['EVALUATION_SUBMITTED', 'ASSESSMENT_COMPLETED', 'DOCTOR_APPROVED'].includes(caseData.status)) && (
+                        {(submitted || ['EVALUATION_SUBMITTED', 'ASSESSMENT_COMPLETED', 'DOCTOR_APPROVED', 'APPROVED'].includes(caseData.status)) && (
                             <span className="badge badge-completed" style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '12px', padding: '4px 10px' }}>
                                 <CheckCircle size={13} /> Submitted
                             </span>
@@ -489,7 +489,7 @@ const CaseDetail = () => {
                         </p>
 
                         {(() => {
-                            const isScheduled = !!caseData.assessmentDate || ['ASSESSMENT_SCHEDULED', 'EVALUATION_SUBMITTED', 'ASSESSMENT_COMPLETED', 'DOCTOR_APPROVED'].includes(caseData.status)
+                            const isScheduled = !!caseData.assessmentDate || ['ASSESSMENT_SCHEDULED', 'EVALUATION_SUBMITTED', 'ASSESSMENT_COMPLETED', 'DOCTOR_APPROVED', 'APPROVED'].includes(caseData.status)
 
                             const getTargetTimestamp = (dateVal, slotVal) => {
                                 if (!dateVal) return null

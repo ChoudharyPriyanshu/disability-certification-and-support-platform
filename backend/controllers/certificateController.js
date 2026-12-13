@@ -108,12 +108,23 @@ const generateCertificate = async (req, res, next) => {
             }
         }
 
-        // 5. Create / Reuse Certificate Number
+        // 5. Pre-flight Blockchain Wallet Balance Check (fail fast before generating PDF or DB records)
+        try {
+            await blockchainService.checkWalletBalance();
+        } catch (balanceError) {
+            console.error('[CertificateController] Pre-flight wallet balance check failed:', balanceError.message);
+            return res.status(400).json({
+                success: false,
+                message: balanceError.message,
+            });
+        }
+
+        // 6. Create / Reuse Certificate Number
         const certificateNumber = existingCert
             ? existingCert.certificateNumber
             : `UDID-${Date.now()}-${Math.random().toString(36).substr(2, 6).toUpperCase()}`;
 
-        // 6. Prepare payload for PDF generation
+        // 7. Prepare payload for PDF generation
         const certificateData = {
             certificateNumber,
             applicantId: application.applicant._id || application.applicant,
@@ -132,43 +143,14 @@ const generateCertificate = async (req, res, next) => {
         // Temporary placeholder for PDF embedding before computation
         certificateData.certificateHash = `PENDING-SHA256-${certificateNumber}`;
 
-        // 7. Generate PDF file
+        // 8. Generate PDF file
         const pdfResult = await generateCertificatePDF(certificateData);
 
-        // 8. Compute SHA-256 hash of the final PDF file buffer
+        // 9. Compute SHA-256 hash of the final PDF file buffer
         const pdfBuffer = fs.readFileSync(pdfResult.filePath);
         const pdfSha256Hash = crypto.createHash('sha256').update(pdfBuffer).digest('hex');
 
         console.log(`[CertificateController] Calculated PDF SHA-256 Hash for ${certificateNumber}: ${pdfSha256Hash}`);
-
-        // 9. Save/Update initial MongoDB record as PENDING
-        let certificate = existingCert;
-        if (!certificate) {
-            certificate = await Certificate.create({
-                application: application._id,
-                user: application.applicant._id || application.applicant,
-                certificateNumber,
-                disabilityType: certificateData.disabilityType,
-                disabilityPercentage: certificateData.disabilityPercentage,
-                issuedBy: req.user._id,
-                issuedDate: certificateData.issuedDate,
-                validUntil: certificateData.validUntil,
-                qrCodeData: pdfResult.qrCodeData,
-                pdfUrl: pdfResult.pdfUrl,
-                certificateHash: pdfSha256Hash,
-                verificationHash: pdfSha256Hash,
-                status: 'active',
-                blockchainStatus: 'PENDING',
-                isVerified: false,
-            });
-        } else {
-            certificate.certificateHash = pdfSha256Hash;
-            certificate.verificationHash = pdfSha256Hash;
-            certificate.pdfUrl = pdfResult.pdfUrl;
-            certificate.qrCodeData = pdfResult.qrCodeData;
-            certificate.blockchainStatus = 'PENDING';
-            await certificate.save();
-        }
 
         // 10. Prepare Non-Sensitive Blockchain Parameters (Zero PII!)
         const doctorId = application.assignedDoctor
@@ -188,36 +170,71 @@ const generateCertificate = async (req, res, next) => {
             version: 1,
         };
 
-        // 11. Issue Certificate on Polygon Amoy Blockchain & wait for confirmation
+        // 11. Issue Certificate on Polygon Amoy Blockchain & wait for confirmation BEFORE persisting to MongoDB
         let txResult;
         try {
             txResult = await blockchainService.issueCertificateOnChain(chainParams);
         } catch (chainError) {
             console.error(`[CertificateController] Blockchain transaction failed for ${certificateNumber}:`, chainError.message);
 
-            certificate.blockchainStatus = 'FAILED';
-            await certificate.save();
+            // Rollback: remove generated PDF so no orphan file remains when on-chain issuance fails
+            try {
+                if (pdfResult?.filePath && fs.existsSync(pdfResult.filePath)) {
+                    fs.unlinkSync(pdfResult.filePath);
+                }
+            } catch (unlinkErr) {
+                console.warn(`[CertificateController] Failed to clean up PDF ${pdfResult?.filePath}:`, unlinkErr.message);
+            }
 
-            return res.status(500).json({
+            const isBalanceError = /insufficient|gas tokens/i.test(chainError.message);
+            return res.status(isBalanceError ? 400 : 500).json({
                 success: false,
-                message: `Blockchain issuance failed: ${chainError.message}`,
-                data: certificate,
+                message: `Certificate was not generated because blockchain issuance failed: ${chainError.message}`,
             });
         }
 
-        // 12. Save confirmed transaction details to MongoDB record
-        certificate.transactionHash = txResult.transactionHash;
-        certificate.blockchainTxHash = txResult.transactionHash;
-        certificate.contractAddress = txResult.contractAddress;
-        certificate.certificateHash = pdfSha256Hash;
-        certificate.verificationHash = pdfSha256Hash;
-        certificate.blockchainStatus = 'CONFIRMED';
-        certificate.blockchainNetwork = txResult.network || 'polygon-amoy';
-        certificate.blockchainBlockNumber = txResult.blockNumber || 0;
-        certificate.certificateVersion = txResult.certificateVersion || 1;
-        certificate.isVerified = true;
-
-        await certificate.save();
+        // 12. Persist confirmed certificate record to MongoDB ONLY AFTER blockchain confirmation
+        let certificate = existingCert;
+        if (!certificate) {
+            certificate = await Certificate.create({
+                application: application._id,
+                user: application.applicant._id || application.applicant,
+                certificateNumber,
+                disabilityType: certificateData.disabilityType,
+                disabilityPercentage: certificateData.disabilityPercentage,
+                issuedBy: req.user._id,
+                issuedDate: certificateData.issuedDate,
+                validUntil: certificateData.validUntil,
+                qrCodeData: pdfResult.qrCodeData,
+                pdfUrl: pdfResult.pdfUrl,
+                certificateHash: pdfSha256Hash,
+                verificationHash: pdfSha256Hash,
+                status: 'active',
+                transactionHash: txResult.transactionHash,
+                blockchainTxHash: txResult.transactionHash,
+                contractAddress: txResult.contractAddress,
+                blockchainStatus: 'CONFIRMED',
+                blockchainNetwork: txResult.network || 'polygon-amoy',
+                blockchainBlockNumber: txResult.blockNumber || 0,
+                certificateVersion: txResult.certificateVersion || 1,
+                isVerified: true,
+            });
+        } else {
+            certificate.pdfUrl = pdfResult.pdfUrl;
+            certificate.qrCodeData = pdfResult.qrCodeData;
+            certificate.transactionHash = txResult.transactionHash;
+            certificate.blockchainTxHash = txResult.transactionHash;
+            certificate.contractAddress = txResult.contractAddress;
+            certificate.certificateHash = pdfSha256Hash;
+            certificate.verificationHash = pdfSha256Hash;
+            certificate.status = 'active';
+            certificate.blockchainStatus = 'CONFIRMED';
+            certificate.blockchainNetwork = txResult.network || 'polygon-amoy';
+            certificate.blockchainBlockNumber = txResult.blockNumber || 0;
+            certificate.certificateVersion = txResult.certificateVersion || 1;
+            certificate.isVerified = true;
+            await certificate.save();
+        }
 
         console.log(`[CertificateController] 🎉 Certificate ${certificateNumber} successfully issued and confirmed on-chain! Tx: ${txResult.transactionHash}`);
 

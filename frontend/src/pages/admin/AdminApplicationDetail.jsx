@@ -3,7 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom'
 import { applicationService, certificateService } from '../../services/apiServices'
 import api from '../../utils/api'
 import DashboardLayout from '../../layouts/DashboardLayout'
-import { CheckCircle, XCircle, Stethoscope, Calendar, User, AlertCircle, Award, ShieldAlert, RefreshCw, FileQuestion, History, Clock, Sun, Sunset, Check } from 'lucide-react'
+import { CheckCircle, XCircle, Stethoscope, Calendar, User, AlertCircle, Award, ShieldAlert, RefreshCw, FileQuestion, History, Clock, Sun, Sunset, Check, FileText, Eye, Download } from 'lucide-react'
 import { motion } from 'framer-motion'
 import toast from 'react-hot-toast'
 
@@ -283,7 +283,7 @@ const AdminApplicationDetail = () => {
                     )}
 
                     {/* Doctor Evaluation */}
-                    {!isRejected && app.doctorEvaluation?.disabilityPercentage && (
+                    {!isRejected && (app.doctorEvaluation?.submittedAt || app.doctorEvaluation?.disabilityPercentage !== undefined) && (
                         <div className="card" style={{ background: 'var(--color-green-50)', borderColor: 'var(--color-green-200)' }}>
                             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '12px' }}>
                                 <Stethoscope size={16} color="var(--color-green-700)" />
@@ -303,6 +303,43 @@ const AdminApplicationDetail = () => {
                             </div>
                             {app.doctorEvaluation.notes && (
                                 <p style={{ marginTop: '10px', fontSize: '13px', color: 'var(--color-green-700)', fontStyle: 'italic' }}>"{app.doctorEvaluation.notes}"</p>
+                            )}
+                            {app.doctorEvaluation.supportingDocuments?.length > 0 && (
+                                <div style={{ marginTop: '14px', paddingTop: '14px', borderTop: '1px solid var(--color-green-200)' }}>
+                                    <div style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--color-green-700)', marginBottom: '8px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                        <FileText size={13} />
+                                        Assessment Evidence Documents ({app.doctorEvaluation.supportingDocuments.length})
+                                    </div>
+                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                                        {app.doctorEvaluation.supportingDocuments.map((doc, i) => (
+                                            <div key={doc._id || i} style={{
+                                                display: 'flex', alignItems: 'center', gap: '10px',
+                                                padding: '10px 12px', borderRadius: '8px',
+                                                background: 'white', border: '1px solid var(--color-green-200)',
+                                            }}>
+                                                <FileText size={15} color="var(--color-green-700)" style={{ flexShrink: 0 }} />
+                                                <div style={{ flex: 1, minWidth: 0 }}>
+                                                    <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--color-slate-800)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                                        {doc.name}
+                                                    </div>
+                                                    {doc.type && (
+                                                        <div style={{ fontSize: '10.5px', color: 'var(--color-slate-400)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                                                            {doc.type.replace(/_/g, ' ')}
+                                                        </div>
+                                                    )}
+                                                </div>
+                                                <div style={{ display: 'flex', gap: '6px', flexShrink: 0 }}>
+                                                    <a href={doc.url} target="_blank" rel="noreferrer" className="btn btn-ghost btn-sm" style={{ fontSize: '12px', padding: '4px 8px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                                                        <Eye size={13} /> View
+                                                    </a>
+                                                    <a href={doc.url} download={doc.name} className="btn btn-ghost btn-sm" style={{ fontSize: '12px', padding: '4px 8px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                                                        <Download size={13} /> Download
+                                                    </a>
+                                                </div>
+                                            </div>
+                                        ))}
+                                    </div>
+                                </div>
                             )}
                         </div>
                     )}

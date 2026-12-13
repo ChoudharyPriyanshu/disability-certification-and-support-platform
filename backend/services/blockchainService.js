@@ -190,6 +190,31 @@ const fetchCertificateVerificationFromChain = async (certificateId) => {
 };
 
 /**
+ * Check if the issuer wallet has sufficient native gas tokens (POL/MATIC) before submitting a transaction.
+ * @returns {Promise<{sufficient: boolean, balanceEth: string, walletAddress: string}>}
+ */
+const checkWalletBalance = async () => {
+    const { provider, wallet } = getContractInstance();
+    const balance = await provider.getBalance(wallet.address);
+    const feeData = await provider.getFeeData();
+    const gasPrice = feeData.maxFeePerGas || feeData.gasPrice || ethers.parseUnits('30', 'gwei');
+    // Estimate ~250,000 gas as a safe minimum buffer for issueCertificate
+    const estimatedMinCost = gasPrice * 250000n;
+    const balanceEth = ethers.formatEther(balance);
+
+    if (balance === 0n || balance < estimatedMinCost) {
+        const minEth = ethers.formatEther(estimatedMinCost);
+        throw new Error(
+            `Insufficient blockchain gas tokens in issuer wallet (${wallet.address}). ` +
+            `Current balance: ${balanceEth} POL, minimum required: ~${minEth} POL. ` +
+            `Please fund the wallet and try again.`
+        );
+    }
+
+    return { sufficient: true, balanceEth, walletAddress: wallet.address };
+};
+
+/**
  * Issue certificate on Polygon Amoy blockchain
  * @param {Object} certData Non-sensitive certificate parameters
  * @returns {Promise<Object>} Transaction details & confirmation metrics
@@ -241,20 +266,39 @@ const issueCertificateOnChain = async (certData) => {
         };
     }
 
-    const { contract, wallet, contractAddress } = getContractInstance();
+    const { provider, contract, wallet, contractAddress } = getContractInstance();
     console.log(`[BlockchainService] Sender address: ${wallet.address} -> Target Contract: ${contractAddress}`);
 
+    // Verify wallet has sufficient gas tokens before submitting
+    const balance = await provider.getBalance(wallet.address);
+    if (balance === 0n) {
+        throw new Error(
+            `Insufficient blockchain gas tokens in issuer wallet (${wallet.address}). Current balance: 0 POL. Please fund the wallet and try again.`
+        );
+    }
+
     // Submit transaction
-    const tx = await contract.issueCertificate(
-        sanitizedId,
-        sanitizedHash,
-        sanitizedAuthId,
-        sanitizedDocId,
-        sanitizedHospId,
-        sanitizedCategory,
-        sanitizedPercentage,
-        sanitizedVersion
-    );
+    let tx;
+    try {
+        tx = await contract.issueCertificate(
+            sanitizedId,
+            sanitizedHash,
+            sanitizedAuthId,
+            sanitizedDocId,
+            sanitizedHospId,
+            sanitizedCategory,
+            sanitizedPercentage,
+            sanitizedVersion
+        );
+    } catch (txError) {
+        const msg = txError?.shortMessage || txError?.message || '';
+        if (txError?.code === 'INSUFFICIENT_FUNDS' || /insufficient funds/i.test(msg)) {
+            throw new Error(
+                `Insufficient blockchain gas tokens in issuer wallet (${wallet.address}) to pay for transaction gas. Please fund the wallet and try again.`
+            );
+        }
+        throw txError;
+    }
 
     console.log(`[BlockchainService] Transaction submitted! Hash: ${tx.hash}. Waiting for block confirmation...`);
 
@@ -315,6 +359,7 @@ const revokeCertificateOnChain = async (certificateId) => {
 module.exports = {
     getContractInstance,
     validateBlockchainConfig,
+    checkWalletBalance,
     checkCertificateExistsOnChain,
     isCertificateValidOnChain,
     getCertificateFromChain,
