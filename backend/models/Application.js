@@ -149,7 +149,10 @@ const applicationSchema = new mongoose.Schema(
             requestedAt: Date,
             requestedBy: {
                 type: mongoose.Schema.Types.ObjectId,
-                ref: 'Doctor',
+            },
+            requestedByRole: {
+                type: String,
+                enum: ['PWD_USER', 'DOCTOR'],
             },
             reason: String,
         },

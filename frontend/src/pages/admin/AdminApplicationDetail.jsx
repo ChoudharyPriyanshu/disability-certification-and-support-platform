@@ -523,12 +523,16 @@ const AdminApplicationDetail = () => {
                                 </h3>
                             </div>
 
-                            {/* Doctor Reschedule Request Notice */}
+                            {/* Reschedule Request Notice */}
                             {isRescheduleRequested && (
                                 <div style={{ fontSize: '12.5px', color: 'var(--color-amber-900)', background: 'var(--color-amber-50)', padding: '10px 12px', borderRadius: '6px', border: '1px solid var(--color-amber-200)', marginBottom: '14px', display: 'flex', alignItems: 'flex-start', gap: '8px', lineHeight: 1.4 }}>
                                     <AlertCircle size={16} color="var(--color-amber-700)" style={{ flexShrink: 0, marginTop: '2px' }} />
                                     <div>
-                                        <strong>Doctor Requested Reschedule:</strong> Dr. {app.assignedDoctor?.name || 'Doctor'} requested a new assessment date because the previous date passed.
+                                        {app.rescheduleRequest?.requestedByRole === 'PWD_USER' ? (
+                                            <><strong>Applicant Requested Reschedule:</strong> {app.applicantName || 'The applicant'} requested a new assessment date.</>
+                                        ) : (
+                                            <><strong>Doctor Requested Reschedule:</strong> Dr. {app.assignedDoctor?.name || 'Doctor'} requested a new assessment date because the previous date passed.</>
+                                        )}
                                         {app.rescheduleRequest?.reason && (
                                             <div style={{ marginTop: '4px', fontStyle: 'italic' }}>Reason: "{app.rescheduleRequest.reason}"</div>
                                         )}

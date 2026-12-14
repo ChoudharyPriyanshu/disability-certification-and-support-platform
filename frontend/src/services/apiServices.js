@@ -29,6 +29,7 @@ export const applicationService = {
     resubmitDocuments: (id, data) => api.post(`/applications/${id}/resubmit-documents`, data, {
         headers: { 'Content-Type': 'multipart/form-data' },
     }),
+    requestReschedule: (id, data) => api.post(`/applications/${id}/request-reschedule`, data),
     // Admin
     getAll: (params) => api.get('/applications', { params }),
     review: (id, data) => api.put(`/applications/${id}/review`, data),

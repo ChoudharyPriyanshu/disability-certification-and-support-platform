@@ -413,6 +413,7 @@ const requestReschedule = async (req, res, next) => {
             requested: true,
             requestedAt: new Date(),
             requestedBy: req.user._id,
+            requestedByRole: 'DOCTOR',
             reason: trimmedReason,
         };
         application.statusHistory.push({

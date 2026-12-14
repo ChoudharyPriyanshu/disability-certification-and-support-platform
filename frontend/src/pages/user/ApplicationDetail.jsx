@@ -1,8 +1,8 @@
 import { useState, useEffect } from 'react'
-import { useParams } from 'react-router-dom'
+import { useParams, useSearchParams } from 'react-router-dom'
 import { applicationService } from '../../services/apiServices'
 import DashboardLayout from '../../layouts/DashboardLayout'
-import { Clock, User, Stethoscope, CheckCircle, XCircle, AlertCircle, FileQuestion, Upload, FileText, History, ShieldAlert, Calendar } from 'lucide-react'
+import { Clock, User, Stethoscope, CheckCircle, XCircle, AlertCircle, FileQuestion, Upload, FileText, History, ShieldAlert, Calendar, RefreshCw } from 'lucide-react'
 import { motion } from 'framer-motion'
 import toast from 'react-hot-toast'
 
@@ -26,14 +26,41 @@ const ALL_STEPS = [
     'ASSESSMENT_SCHEDULED', 'EVALUATION_SUBMITTED', 'DOCTOR_APPROVED', 'APPROVED',
 ]
 
+const getAssessmentTimestamp = (dateVal, slotVal) => {
+    if (!dateVal) return null
+    const d = new Date(dateVal)
+    if (isNaN(d.getTime())) return null
+
+    if (slotVal && typeof slotVal === 'string') {
+        const timeMatch = slotVal.match(/(\d{1,2}):(\d{2})\s*(AM|PM)?/i)
+        if (timeMatch) {
+            let hour = parseInt(timeMatch[1], 10)
+            const min = parseInt(timeMatch[2], 10)
+            const period = timeMatch[3]?.toUpperCase()
+            if (period === 'PM' && hour < 12) hour += 12
+            if (period === 'AM' && hour === 12) hour = 0
+            const localDate = new Date(d)
+            localDate.setHours(hour, min, 0, 0)
+            return localDate.getTime()
+        }
+    }
+    return d.getTime()
+}
+
 const ApplicationDetail = () => {
     const { id } = useParams()
+    const [searchParams] = useSearchParams()
     const [app, setApp] = useState(null)
     const [loading, setLoading] = useState(true)
 
     // Document resubmission state
     const [resubmitFiles, setResubmitFiles] = useState([])
     const [resubmitLoading, setResubmitLoading] = useState(false)
+
+    // Reschedule request state
+    const [rescheduleMode, setRescheduleMode] = useState(searchParams.get('reschedule') === '1')
+    const [rescheduleReason, setRescheduleReason] = useState('')
+    const [rescheduleLoading, setRescheduleLoading] = useState(false)
 
     useEffect(() => {
         applicationService.getById(id)
@@ -68,6 +95,25 @@ const ApplicationDetail = () => {
             toast.error(err.response?.data?.message || 'Failed to resubmit documents')
         } finally {
             setResubmitLoading(false)
+        }
+    }
+
+    const handleRequestReschedule = async () => {
+        if (!rescheduleReason.trim()) {
+            toast.error('Please enter a reason for rescheduling')
+            return
+        }
+        setRescheduleLoading(true)
+        try {
+            const res = await applicationService.requestReschedule(id, { reason: rescheduleReason.trim() })
+            setApp(res.data.data)
+            toast.success(res.data.message || 'Reschedule request sent to Medical Authority')
+            setRescheduleMode(false)
+            setRescheduleReason('')
+        } catch (err) {
+            toast.error(err.response?.data?.message || 'Failed to send reschedule request')
+        } finally {
+            setRescheduleLoading(false)
         }
     }
 
@@ -135,15 +181,17 @@ const ApplicationDetail = () => {
                 {/* Assessment Schedule / Completion Details Card */}
                 {app.assessmentDate && (() => {
                     const isEvaluationDone = ['EVALUATION_SUBMITTED', 'ASSESSMENT_COMPLETED', 'DOCTOR_APPROVED', 'APPROVED'].includes(app.status) || app.doctorEvaluation?.submittedAt;
+                    const targetTs = getAssessmentTimestamp(app.assessmentDate, app.assessmentTimeSlot);
+                    const isAssessmentLive = !isEvaluationDone && app.status === 'ASSESSMENT_SCHEDULED' && Boolean(targetTs && targetTs <= Date.now());
                     return (
                         <motion.div
                             initial={{ opacity: 0, y: 10 }}
                             animate={{ opacity: 1, y: 0 }}
                             className="card"
                             style={{
-                                background: 'linear-gradient(135deg, var(--color-green-50), #ffffff)',
-                                borderColor: 'var(--color-green-200)',
-                                borderLeft: '4px solid var(--color-green-600)',
+                                background: isAssessmentLive ? 'linear-gradient(135deg, #eff6ff, #ffffff)' : 'linear-gradient(135deg, var(--color-green-50), #ffffff)',
+                                borderColor: isAssessmentLive ? '#bfdbfe' : 'var(--color-green-200)',
+                                borderLeft: `4px solid ${isAssessmentLive ? '#2563eb' : 'var(--color-green-600)'}`,
                             }}
                         >
                             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', marginBottom: '10px', flexWrap: 'wrap' }}>
@@ -151,27 +199,41 @@ const ApplicationDetail = () => {
                                     {isEvaluationDone ? (
                                         <CheckCircle size={20} color="var(--color-green-700)" />
                                     ) : (
-                                        <Calendar size={20} color="var(--color-green-700)" />
+                                        <Calendar size={20} color={isAssessmentLive ? '#1d4ed8' : 'var(--color-green-700)'} />
                                     )}
-                                    <h3 style={{ fontSize: '15px', fontWeight: 700, color: 'var(--color-green-900)', margin: 0 }}>
-                                        {isEvaluationDone ? 'Physical Assessment Completed' : 'Physical Assessment Appointment Scheduled'}
+                                    <h3 style={{ fontSize: '15px', fontWeight: 700, color: isAssessmentLive ? '#1e3a8a' : 'var(--color-green-900)', margin: 0 }}>
+                                        {isEvaluationDone
+                                            ? 'Physical Assessment Completed'
+                                            : isAssessmentLive
+                                                ? 'Assessment is Live — Please Attend'
+                                                : 'Physical Assessment Appointment Scheduled'}
                                     </h3>
                                 </div>
-                                {isEvaluationDone && (
+                                {isEvaluationDone ? (
                                     <span className="badge badge-completed" style={{ fontSize: '11.5px', padding: '3px 10px', fontWeight: 700 }}>
                                         Completed
                                     </span>
-                                )}
+                                ) : isAssessmentLive ? (
+                                    <span style={{
+                                        fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em',
+                                        padding: '3px 10px', borderRadius: '999px',
+                                        background: '#2563eb', color: 'white',
+                                    }}>
+                                        Live Now
+                                    </span>
+                                ) : null}
                             </div>
-                            <p style={{ fontSize: '13px', color: 'var(--color-green-800)', margin: '0 0 14px 0', lineHeight: 1.5 }}>
+                            <p style={{ fontSize: '13px', color: isAssessmentLive ? '#1e40af' : 'var(--color-green-800)', margin: '0 0 14px 0', lineHeight: 1.5 }}>
                                 {isEvaluationDone
                                     ? `Your physical assessment has been completed by Dr. ${app.assignedDoctor?.name || 'the medical officer'} and the medical evaluation form has been submitted for final certificate approval.`
-                                    : 'Your physical assessment appointment has been scheduled by the Medical Authority. Please appear at the assessment center on time with your original documents.'
+                                    : isAssessmentLive
+                                        ? 'Your physical assessment session has started. Please attend at the assessment center with your original documents, or request a reschedule below if you cannot attend.'
+                                        : 'Your physical assessment appointment has been scheduled by the Medical Authority. Please appear at the assessment center on time with your original documents.'
                                 }
                             </p>
 
                             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '12px' }}>
-                                <div style={{ background: 'white', padding: '12px 14px', borderRadius: '8px', border: '1px solid var(--color-green-200)' }}>
+                                <div style={{ background: 'white', padding: '12px 14px', borderRadius: '8px', border: `1px solid ${isAssessmentLive ? '#bfdbfe' : 'var(--color-green-200)'}` }}>
                                     <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--color-slate-400)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
                                         {isEvaluationDone ? 'Assessment Date' : 'Scheduled Date'}
                                     </div>
@@ -180,7 +242,7 @@ const ApplicationDetail = () => {
                                     </div>
                                 </div>
 
-                                <div style={{ background: 'white', padding: '12px 14px', borderRadius: '8px', border: '1px solid var(--color-green-200)' }}>
+                                <div style={{ background: 'white', padding: '12px 14px', borderRadius: '8px', border: `1px solid ${isAssessmentLive ? '#bfdbfe' : 'var(--color-green-200)'}` }}>
                                     <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--color-slate-400)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
                                         Time Slot
                                     </div>
@@ -190,7 +252,7 @@ const ApplicationDetail = () => {
                                 </div>
 
                                 {app.assignedDoctor && (
-                                    <div style={{ background: 'white', padding: '12px 14px', borderRadius: '8px', border: '1px solid var(--color-green-200)' }}>
+                                    <div style={{ background: 'white', padding: '12px 14px', borderRadius: '8px', border: `1px solid ${isAssessmentLive ? '#bfdbfe' : 'var(--color-green-200)'}` }}>
                                         <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--color-slate-400)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
                                             Evaluating Doctor
                                         </div>
@@ -200,6 +262,72 @@ const ApplicationDetail = () => {
                                     </div>
                                 )}
                             </div>
+
+                            {/* Request Reschedule Option when assessment is live */}
+                            {isAssessmentLive && (
+                                <div style={{ marginTop: '14px', paddingTop: '14px', borderTop: '1px solid #bfdbfe' }}>
+                                    {app.rescheduleRequest?.requested ? (
+                                        <div style={{
+                                            padding: '10px 12px', borderRadius: '8px',
+                                            background: 'var(--color-amber-50)', border: '1px solid var(--color-amber-200)',
+                                            fontSize: '13px', color: 'var(--color-amber-900)',
+                                        }}>
+                                            <strong>Reschedule Requested:</strong> Waiting for Medical Authority to assign a new assessment date.
+                                            {app.rescheduleRequest.reason && (
+                                                <div style={{ marginTop: '4px', fontStyle: 'italic', color: 'var(--color-amber-800)' }}>
+                                                    Reason: "{app.rescheduleRequest.reason}"
+                                                </div>
+                                            )}
+                                        </div>
+                                    ) : rescheduleMode ? (
+                                        <div style={{ padding: '12px', borderRadius: '8px', background: 'white', border: '1px solid var(--border-color)' }}>
+                                            <label className="form-label" style={{ fontSize: '12px', marginBottom: '6px' }}>
+                                                Reason for Rescheduling *
+                                            </label>
+                                            <textarea
+                                                className="form-input form-textarea"
+                                                rows={2}
+                                                placeholder="Please explain why you need to reschedule your assessment..."
+                                                value={rescheduleReason}
+                                                onChange={(e) => setRescheduleReason(e.target.value)}
+                                                style={{ marginBottom: '10px', fontSize: '13px' }}
+                                            />
+                                            <div style={{ display: 'flex', gap: '8px' }}>
+                                                <button
+                                                    type="button"
+                                                    className="btn btn-secondary btn-sm"
+                                                    onClick={() => { setRescheduleMode(false); setRescheduleReason('') }}
+                                                    disabled={rescheduleLoading}
+                                                >
+                                                    Cancel
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    className="btn btn-primary btn-sm"
+                                                    onClick={handleRequestReschedule}
+                                                    disabled={rescheduleLoading || !rescheduleReason.trim()}
+                                                    style={{ flex: 1, justifyContent: 'center' }}
+                                                >
+                                                    {rescheduleLoading ? <span className="spinner spinner-sm" /> : 'Send Reschedule Request'}
+                                                </button>
+                                            </div>
+                                        </div>
+                                    ) : (
+                                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', flexWrap: 'wrap' }}>
+                                            <span style={{ fontSize: '12.5px', color: '#1e40af' }}>
+                                                Unable to attend this session?
+                                            </span>
+                                            <button
+                                                type="button"
+                                                className="btn btn-secondary btn-sm"
+                                                onClick={() => setRescheduleMode(true)}
+                                            >
+                                                <RefreshCw size={13} /> Request Reschedule
+                                            </button>
+                                        </div>
+                                    )}
+                                </div>
+                            )}
                         </motion.div>
                     );
                 })()}

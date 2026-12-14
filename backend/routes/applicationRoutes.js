@@ -19,6 +19,7 @@ const {
     acceptDoctorRejection,
     overrideAndReassign,
     getApplicationHistory,
+    requestReschedule,
 } = require('../controllers/applicationController');
 const { protect, authorize } = require('../middleware/auth');
 const upload = require('../middleware/upload');
@@ -37,6 +38,7 @@ router.get('/:id/history', protect, getApplicationHistory);
 // Document upload & resubmission
 router.post('/:id/documents', protect, authorize('PWD_USER'), upload.array('documents', 5), uploadDocuments);
 router.post('/:id/resubmit-documents', protect, authorize('PWD_USER'), upload.array('documents', 5), resubmitDocuments);
+router.post('/:id/request-reschedule', protect, authorize('PWD_USER'), requestReschedule);
 
 // Admin routes
 router.get('/', protect, authorize('ADMIN'), getAllApplications);

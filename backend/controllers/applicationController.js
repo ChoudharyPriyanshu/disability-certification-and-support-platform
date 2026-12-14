@@ -1067,6 +1067,75 @@ const overrideAndReassign = async (req, res, next) => {
     }
 };
 
+/**
+ * @desc    Applicant requests Medical Authority to reschedule assessment
+ * @route   POST /api/applications/:id/request-reschedule
+ * @access  Private (PwD User)
+ */
+const requestReschedule = async (req, res, next) => {
+    try {
+        const { reason } = req.body;
+        const application = await Application.findById(req.params.id)
+            .populate('assignedDoctor', 'name specialization institution');
+
+        if (!application) {
+            return res.status(404).json({
+                success: false,
+                message: 'Application not found',
+            });
+        }
+
+        if (application.applicant.toString() !== req.user._id.toString()) {
+            return res.status(403).json({
+                success: false,
+                message: 'Not authorized for this application',
+            });
+        }
+
+        if (application.status !== 'ASSESSMENT_SCHEDULED' || !application.assessmentDate) {
+            return res.status(400).json({
+                success: false,
+                message: 'Reschedule can only be requested when an assessment is scheduled',
+            });
+        }
+
+        const trimmedReason = (reason || '').trim();
+        if (!trimmedReason) {
+            return res.status(400).json({
+                success: false,
+                message: 'Please provide a reason for requesting a reschedule',
+            });
+        }
+
+        application.rescheduleRequest = {
+            requested: true,
+            requestedAt: new Date(),
+            requestedBy: req.user._id,
+            requestedByRole: 'PWD_USER',
+            reason: trimmedReason,
+        };
+        application.statusHistory.push({
+            status: application.status,
+            changedBy: req.user._id,
+            changedByRole: 'PWD_USER',
+            changedByModel: 'User',
+            remarks: `Applicant requested assessment reschedule: ${trimmedReason}`,
+            timestamp: new Date(),
+            changedAt: new Date(),
+        });
+
+        await application.save();
+
+        res.json({
+            success: true,
+            message: 'Reschedule request sent to Medical Authority',
+            data: application,
+        });
+    } catch (error) {
+        next(error);
+    }
+};
+
 module.exports = {
     submitApplication,
     saveDraft,
@@ -1086,4 +1155,5 @@ module.exports = {
     acceptDoctorRejection,
     overrideAndReassign,
     getApplicationHistory,
+    requestReschedule,
 };
