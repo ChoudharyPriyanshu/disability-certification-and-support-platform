@@ -26,11 +26,6 @@ const CaseDetail = () => {
     const [decisionRemarks, setDecisionRemarks] = useState('')
     const [decisionLoading, setDecisionLoading] = useState(false)
 
-    // Reschedule Request state
-    const [rescheduleMode, setRescheduleMode] = useState(false)
-    const [rescheduleReason, setRescheduleReason] = useState('')
-    const [rescheduleLoading, setRescheduleLoading] = useState(false)
-
     const fetchCaseDetail = async () => {
         try {
             const res = await doctorService.getCaseDetail(id)
@@ -123,25 +118,6 @@ const CaseDetail = () => {
             toast.error(err.response?.data?.message || 'Submission failed')
         } finally {
             setSubmitting(false)
-        }
-    }
-
-    const handleRequestReschedule = async () => {
-        if (!rescheduleReason.trim()) {
-            toast.error('Please enter a reason for rescheduling')
-            return
-        }
-        setRescheduleLoading(true)
-        try {
-            const res = await doctorService.requestReschedule(id, { reason: rescheduleReason.trim() })
-            setCaseData(res.data.data)
-            toast.success(res.data.message || 'Reschedule request sent to Medical Authority')
-            setRescheduleMode(false)
-            setRescheduleReason('')
-        } catch (err) {
-            toast.error(err.response?.data?.message || 'Failed to send reschedule request')
-        } finally {
-            setRescheduleLoading(false)
         }
     }
 
@@ -515,32 +491,45 @@ const CaseDetail = () => {
                         {(() => {
                             const isScheduled = !!caseData.assessmentDate || ['ASSESSMENT_SCHEDULED', 'EVALUATION_SUBMITTED', 'ASSESSMENT_COMPLETED', 'DOCTOR_APPROVED', 'APPROVED'].includes(caseData.status)
 
-                            const getTargetTimestamp = (dateVal, slotVal) => {
-                                if (!dateVal) return null
-                                let d = new Date(dateVal)
-                                if (isNaN(d.getTime())) return null
+                            const getAssessmentRange = (dateVal, slotVal) => {
+                                if (!dateVal) return { startTs: null, endTs: null }
+                                const d = new Date(dateVal)
+                                if (isNaN(d.getTime())) return { startTs: null, endTs: null }
+
+                                const parseTimeOnDate = (timeStr) => {
+                                    const timeMatch = timeStr.match(/(\d{1,2}):(\d{2})\s*(AM|PM)?/i)
+                                    if (!timeMatch) return null
+                                    let hour = parseInt(timeMatch[1], 10)
+                                    const min = parseInt(timeMatch[2], 10)
+                                    const period = timeMatch[3]?.toUpperCase()
+                                    if (period === 'PM' && hour < 12) hour += 12
+                                    if (period === 'AM' && hour === 12) hour = 0
+                                    const localDate = new Date(d)
+                                    localDate.setHours(hour, min, 0, 0)
+                                    return localDate.getTime()
+                                }
 
                                 if (slotVal && typeof slotVal === 'string') {
-                                    const timeMatch = slotVal.match(/(\d{1,2}):(\d{2})\s*(AM|PM)?/i)
-                                    if (timeMatch) {
-                                        let hour = parseInt(timeMatch[1], 10)
-                                        const min = parseInt(timeMatch[2], 10)
-                                        const period = timeMatch[3]?.toUpperCase()
-
-                                        if (period === 'PM' && hour < 12) hour += 12
-                                        if (period === 'AM' && hour === 12) hour = 0
-
-                                        const localDate = new Date(d)
-                                        localDate.setHours(hour, min, 0, 0)
-                                        return localDate.getTime()
+                                    const matches = slotVal.match(/\d{1,2}:\d{2}\s*(?:AM|PM)?/gi)
+                                    if (matches && matches.length >= 2) {
+                                        const startTs = parseTimeOnDate(matches[0])
+                                        const endTs = parseTimeOnDate(matches[1])
+                                        return { startTs, endTs }
+                                    }
+                                    if (matches && matches.length === 1) {
+                                        const startTs = parseTimeOnDate(matches[0])
+                                        return { startTs, endTs: startTs ? startTs + 60 * 60 * 1000 : null }
                                     }
                                 }
-                                return d.getTime()
+                                const startTs = d.getTime()
+                                return { startTs, endTs: startTs + 60 * 60 * 1000 }
                             }
 
-                            const targetTs = getTargetTimestamp(caseData.assessmentDate, caseData.assessmentTimeSlot)
-                            const isFuture = targetTs ? targetTs > Date.now() : false
-                            const isPastDue = Boolean(caseData.assessmentDate && targetTs && targetTs <= Date.now())
+                            const { startTs, endTs } = getAssessmentRange(caseData.assessmentDate, caseData.assessmentTimeSlot)
+                            const now = Date.now()
+                            const isFuture = startTs ? startTs > now : false
+                            const isPastDue = Boolean(caseData.assessmentDate && endTs && endTs < now)
+                            const isLive = Boolean(caseData.assessmentDate && startTs && startTs <= now && (!endTs || endTs >= now))
                             const isFormInactive = !isScheduled || isFuture
 
                             return (
@@ -551,92 +540,28 @@ const CaseDetail = () => {
                                             marginBottom: '16px',
                                             padding: '12px 14px',
                                             borderRadius: '8px',
-                                            background: isPastDue ? '#f8fafc' : 'var(--color-blue-50)',
-                                            border: `1px solid ${isPastDue ? 'var(--border-color)' : 'var(--color-blue-200)'}`,
+                                            background: isPastDue ? '#f8fafc' : isLive ? 'var(--color-green-50)' : 'var(--color-blue-50)',
+                                            border: `1px solid ${isPastDue ? 'var(--border-color)' : isLive ? 'var(--color-green-200)' : 'var(--color-blue-200)'}`,
                                             display: 'flex',
-                                            flexDirection: 'column',
-                                            gap: '10px',
+                                            alignItems: 'center',
+                                            justifyContent: 'space-between',
+                                            gap: '12px',
+                                            flexWrap: 'wrap',
                                         }}>
-                                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap' }}>
-                                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px', color: 'var(--color-slate-800)' }}>
-                                                    <Clock size={15} color={isPastDue ? 'var(--color-amber-700)' : 'var(--color-blue-700)'} />
-                                                    <span>
-                                                        <strong>Evaluation Date:</strong>{' '}
-                                                        {new Date(caseData.assessmentDate).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}
-                                                        {caseData.assessmentTimeSlot ? ` (${caseData.assessmentTimeSlot})` : ''}
-                                                    </span>
-                                                </div>
-                                                <span className={`badge ${isPastDue ? 'badge-scheduled' : 'badge-assigned'}`} style={{ fontSize: '11px' }}>
-                                                    {isPastDue ? 'Date Passed' : 'Upcoming'}
+                                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px', color: 'var(--color-slate-800)' }}>
+                                                <Clock size={15} color={isPastDue ? 'var(--color-amber-700)' : isLive ? 'var(--color-green-700)' : 'var(--color-blue-700)'} />
+                                                <span>
+                                                    <strong>Evaluation Date:</strong>{' '}
+                                                    {new Date(caseData.assessmentDate).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}
+                                                    {caseData.assessmentTimeSlot ? ` (${caseData.assessmentTimeSlot})` : ''}
                                                 </span>
                                             </div>
-
-                                            {isPastDue && (
-                                                caseData.rescheduleRequest?.requested ? (
-                                                    <div style={{
-                                                        padding: '8px 10px',
-                                                        borderRadius: '6px',
-                                                        background: 'var(--color-amber-50)',
-                                                        border: '1px solid var(--color-amber-200)',
-                                                        fontSize: '12.5px',
-                                                        color: 'var(--color-amber-900)',
-                                                    }}>
-                                                        <strong>Reschedule Requested:</strong> Waiting for Medical Authority to assign a new evaluation date.
-                                                        {caseData.rescheduleRequest.reason && (
-                                                            <div style={{ marginTop: '4px', fontStyle: 'italic', color: 'var(--color-amber-800)' }}>
-                                                                Reason: "{caseData.rescheduleRequest.reason}"
-                                                            </div>
-                                                        )}
-                                                    </div>
-                                                ) : rescheduleMode ? (
-                                                    <div style={{ padding: '12px', borderRadius: '6px', background: 'white', border: '1px solid var(--border-color)' }}>
-                                                        <label className="form-label" style={{ fontSize: '12px', marginBottom: '6px' }}>
-                                                            Reason for Rescheduling *
-                                                        </label>
-                                                        <textarea
-                                                            className="form-input form-textarea"
-                                                            rows={2}
-                                                            placeholder="e.g., Patient did not attend on the scheduled date, requesting Medical Authority to reschedule..."
-                                                            value={rescheduleReason}
-                                                            onChange={(e) => setRescheduleReason(e.target.value)}
-                                                            style={{ marginBottom: '10px', fontSize: '12.5px' }}
-                                                        />
-                                                        <div style={{ display: 'flex', gap: '8px' }}>
-                                                            <button
-                                                                type="button"
-                                                                className="btn btn-secondary btn-sm"
-                                                                onClick={() => { setRescheduleMode(false); setRescheduleReason('') }}
-                                                                disabled={rescheduleLoading}
-                                                            >
-                                                                Cancel
-                                                            </button>
-                                                            <button
-                                                                type="button"
-                                                                className="btn btn-primary btn-sm"
-                                                                onClick={handleRequestReschedule}
-                                                                disabled={rescheduleLoading || !rescheduleReason.trim()}
-                                                                style={{ flex: 1, justifyContent: 'center' }}
-                                                            >
-                                                                {rescheduleLoading ? <span className="spinner spinner-sm" /> : 'Send Reschedule Request'}
-                                                            </button>
-                                                        </div>
-                                                    </div>
-                                                ) : (
-                                                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', flexWrap: 'wrap' }}>
-                                                        <span style={{ fontSize: '12px', color: 'var(--color-slate-500)' }}>
-                                                            Scheduled evaluation date has passed. Need a new slot?
-                                                        </span>
-                                                        <button
-                                                            type="button"
-                                                            className="btn btn-secondary btn-sm"
-                                                            onClick={() => setRescheduleMode(true)}
-                                                            style={{ fontSize: '12px', padding: '5px 10px' }}
-                                                        >
-                                                            <RefreshCw size={12} /> Ask Authority to Reschedule
-                                                        </button>
-                                                    </div>
-                                                )
-                                            )}
+                                            <span
+                                                className={`badge ${isPastDue ? 'badge-scheduled' : isLive ? 'badge-completed' : 'badge-assigned'}`}
+                                                style={{ fontSize: '11px' }}
+                                            >
+                                                {isPastDue ? 'Date Passed' : isLive ? 'Live Now' : 'Upcoming'}
+                                            </span>
                                         </div>
                                     )}
 
