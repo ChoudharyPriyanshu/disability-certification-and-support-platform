@@ -530,7 +530,7 @@ const CaseDetail = () => {
                             const isFuture = startTs ? startTs > now : false
                             const isPastDue = Boolean(caseData.assessmentDate && endTs && endTs < now)
                             const isLive = Boolean(caseData.assessmentDate && startTs && startTs <= now && (!endTs || endTs >= now))
-                            const isFormInactive = !isScheduled || isFuture
+                            const isFormInactive = !isScheduled || isFuture || isPastDue
 
                             return (
                                 <div>
@@ -569,10 +569,16 @@ const CaseDetail = () => {
                                         <div className="alert alert-warning" style={{ marginBottom: '18px', background: 'var(--color-amber-50)', borderColor: 'var(--color-amber-200)', display: 'flex', alignItems: 'flex-start', gap: '10px' }}>
                                             <Clock size={18} color="var(--color-amber-700)" style={{ flexShrink: 0, marginTop: '2px' }} />
                                             <div>
-                                                <strong style={{ color: 'var(--color-amber-900)' }}>Medical Evaluation Form Inactive:</strong>
+                                                <strong style={{ color: 'var(--color-amber-900)' }}>
+                                                    {isPastDue ? 'Medical Evaluation Form Locked:' : 'Medical Evaluation Form Inactive:'}
+                                                </strong>
                                                 {!isScheduled ? (
                                                     <span style={{ display: 'block', marginTop: '2px', color: 'var(--color-amber-800)', fontSize: '12.5px' }}>
                                                         Form will unlock after Medical Authority schedules the physical assessment date and time. (Current Status: {caseData.status.replace(/_/g, ' ')})
+                                                    </span>
+                                                ) : isPastDue ? (
+                                                    <span style={{ display: 'block', marginTop: '2px', color: 'var(--color-amber-800)', fontSize: '12.5px' }}>
+                                                        The scheduled physical assessment window ({new Date(caseData.assessmentDate).toLocaleDateString('en-IN', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}{caseData.assessmentTimeSlot ? ` · ${caseData.assessmentTimeSlot}` : ''}) has passed. The evaluation form is now locked.
                                                     </span>
                                                 ) : (
                                                     <span style={{ display: 'block', marginTop: '2px', color: 'var(--color-amber-800)', fontSize: '12.5px' }}>
