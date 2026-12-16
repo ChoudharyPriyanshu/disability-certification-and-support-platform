@@ -5,6 +5,7 @@ import DashboardLayout from '../../layouts/DashboardLayout'
 import { Clock, User, Stethoscope, CheckCircle, XCircle, AlertCircle, FileQuestion, Upload, FileText, History, ShieldAlert, Calendar, RefreshCw } from 'lucide-react'
 import { motion } from 'framer-motion'
 import toast from 'react-hot-toast'
+import { getAssessmentState } from '../../utils/assessmentUtils'
 
 const STATUS_META = {
     SUBMITTED: { label: 'Application Submitted', icon: '○', done: true },
@@ -25,27 +26,6 @@ const ALL_STEPS = [
     'SUBMITTED', 'UNDER_REVIEW', 'DOCTOR_ASSIGNED',
     'ASSESSMENT_SCHEDULED', 'EVALUATION_SUBMITTED', 'DOCTOR_APPROVED', 'APPROVED',
 ]
-
-const getAssessmentTimestamp = (dateVal, slotVal) => {
-    if (!dateVal) return null
-    const d = new Date(dateVal)
-    if (isNaN(d.getTime())) return null
-
-    if (slotVal && typeof slotVal === 'string') {
-        const timeMatch = slotVal.match(/(\d{1,2}):(\d{2})\s*(AM|PM)?/i)
-        if (timeMatch) {
-            let hour = parseInt(timeMatch[1], 10)
-            const min = parseInt(timeMatch[2], 10)
-            const period = timeMatch[3]?.toUpperCase()
-            if (period === 'PM' && hour < 12) hour += 12
-            if (period === 'AM' && hour === 12) hour = 0
-            const localDate = new Date(d)
-            localDate.setHours(hour, min, 0, 0)
-            return localDate.getTime()
-        }
-    }
-    return d.getTime()
-}
 
 const ApplicationDetail = () => {
     const { id } = useParams()
@@ -180,18 +160,31 @@ const ApplicationDetail = () => {
 
                 {/* Assessment Schedule / Completion Details Card */}
                 {app.assessmentDate && (() => {
-                    const isEvaluationDone = ['EVALUATION_SUBMITTED', 'ASSESSMENT_COMPLETED', 'DOCTOR_APPROVED', 'APPROVED'].includes(app.status) || app.doctorEvaluation?.submittedAt;
-                    const targetTs = getAssessmentTimestamp(app.assessmentDate, app.assessmentTimeSlot);
-                    const isAssessmentLive = !isEvaluationDone && app.status === 'ASSESSMENT_SCHEDULED' && Boolean(targetTs && targetTs <= Date.now());
+                    const { isLive, isPassed, isCompleted: isEvaluationDone } = getAssessmentState(app);
+                    const isAssessmentLive = !isEvaluationDone && app.status === 'ASSESSMENT_SCHEDULED' && isLive;
+                    const isAssessmentPassed = !isEvaluationDone && app.status === 'ASSESSMENT_SCHEDULED' && isPassed;
+                    const canRequestReschedule = isAssessmentLive || isAssessmentPassed;
+
+                    const cardBg = isAssessmentPassed
+                        ? 'linear-gradient(135deg, var(--color-amber-50), #ffffff)'
+                        : isAssessmentLive
+                            ? 'linear-gradient(135deg, #eff6ff, #ffffff)'
+                            : 'linear-gradient(135deg, var(--color-green-50), #ffffff)';
+                    const cardBorder = isAssessmentPassed ? 'var(--color-amber-200)' : isAssessmentLive ? '#bfdbfe' : 'var(--color-green-200)';
+                    const cardAccent = isAssessmentPassed ? 'var(--color-amber-600)' : isAssessmentLive ? '#2563eb' : 'var(--color-green-600)';
+                    const titleColor = isAssessmentPassed ? 'var(--color-amber-900)' : isAssessmentLive ? '#1e3a8a' : 'var(--color-green-900)';
+                    const subColor = isAssessmentPassed ? 'var(--color-amber-800)' : isAssessmentLive ? '#1e40af' : 'var(--color-green-800)';
+                    const boxBorder = isAssessmentPassed ? 'var(--color-amber-200)' : isAssessmentLive ? '#bfdbfe' : 'var(--color-green-200)';
+
                     return (
                         <motion.div
                             initial={{ opacity: 0, y: 10 }}
                             animate={{ opacity: 1, y: 0 }}
                             className="card"
                             style={{
-                                background: isAssessmentLive ? 'linear-gradient(135deg, #eff6ff, #ffffff)' : 'linear-gradient(135deg, var(--color-green-50), #ffffff)',
-                                borderColor: isAssessmentLive ? '#bfdbfe' : 'var(--color-green-200)',
-                                borderLeft: `4px solid ${isAssessmentLive ? '#2563eb' : 'var(--color-green-600)'}`,
+                                background: cardBg,
+                                borderColor: cardBorder,
+                                borderLeft: `4px solid ${cardAccent}`,
                             }}
                         >
                             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', marginBottom: '10px', flexWrap: 'wrap' }}>
@@ -199,19 +192,29 @@ const ApplicationDetail = () => {
                                     {isEvaluationDone ? (
                                         <CheckCircle size={20} color="var(--color-green-700)" />
                                     ) : (
-                                        <Calendar size={20} color={isAssessmentLive ? '#1d4ed8' : 'var(--color-green-700)'} />
+                                        <Calendar size={20} color={isAssessmentPassed ? 'var(--color-amber-700)' : isAssessmentLive ? '#1d4ed8' : 'var(--color-green-700)'} />
                                     )}
-                                    <h3 style={{ fontSize: '15px', fontWeight: 700, color: isAssessmentLive ? '#1e3a8a' : 'var(--color-green-900)', margin: 0 }}>
+                                    <h3 style={{ fontSize: '15px', fontWeight: 700, color: titleColor, margin: 0 }}>
                                         {isEvaluationDone
                                             ? 'Physical Assessment Completed'
-                                            : isAssessmentLive
-                                                ? 'Assessment is Live — Please Attend'
-                                                : 'Physical Assessment Appointment Scheduled'}
+                                            : isAssessmentPassed
+                                                ? 'Assessment Passed / Unattended'
+                                                : isAssessmentLive
+                                                    ? 'Assessment is Live — Please Attend'
+                                                    : 'Physical Assessment Appointment Scheduled'}
                                     </h3>
                                 </div>
                                 {isEvaluationDone ? (
                                     <span className="badge badge-completed" style={{ fontSize: '11.5px', padding: '3px 10px', fontWeight: 700 }}>
                                         Completed
+                                    </span>
+                                ) : isAssessmentPassed ? (
+                                    <span style={{
+                                        fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em',
+                                        padding: '3px 10px', borderRadius: '999px',
+                                        background: 'var(--color-amber-600)', color: 'white',
+                                    }}>
+                                        Passed / Unattended
                                     </span>
                                 ) : isAssessmentLive ? (
                                     <span style={{
@@ -223,49 +226,51 @@ const ApplicationDetail = () => {
                                     </span>
                                 ) : null}
                             </div>
-                            <p style={{ fontSize: '13px', color: isAssessmentLive ? '#1e40af' : 'var(--color-green-800)', margin: '0 0 14px 0', lineHeight: 1.5 }}>
+                            <p style={{ fontSize: '13px', color: subColor, margin: '0 0 14px 0', lineHeight: 1.5 }}>
                                 {isEvaluationDone
                                     ? `Your physical assessment has been completed by Dr. ${app.assignedDoctor?.name || 'the medical officer'} and the medical evaluation form has been submitted for final certificate approval.`
-                                    : isAssessmentLive
-                                        ? 'Your physical assessment session has started. Please attend at the assessment center with your original documents, or request a reschedule below if you cannot attend.'
-                                        : 'Your physical assessment appointment has been scheduled by the Medical Authority. Please appear at the assessment center on time with your original documents.'
+                                    : isAssessmentPassed
+                                        ? 'Your scheduled physical assessment window has passed without a completed evaluation. Please request a reschedule below so the Medical Authority can assign a new slot.'
+                                        : isAssessmentLive
+                                            ? 'Your physical assessment session has started. Please attend at the assessment center with your original documents, or request a reschedule below if you cannot attend.'
+                                            : 'Your physical assessment appointment has been scheduled by the Medical Authority. Please appear at the assessment center on time with your original documents.'
                                 }
                             </p>
 
                             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '12px' }}>
-                                <div style={{ background: 'white', padding: '12px 14px', borderRadius: '8px', border: `1px solid ${isAssessmentLive ? '#bfdbfe' : 'var(--color-green-200)'}` }}>
+                                <div style={{ background: 'white', padding: '12px 14px', borderRadius: '8px', border: `1px solid ${boxBorder}` }}>
                                     <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--color-slate-400)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
                                         {isEvaluationDone ? 'Assessment Date' : 'Scheduled Date'}
                                     </div>
-                                    <div style={{ fontSize: '14px', fontWeight: 700, color: 'var(--color-green-900)', marginTop: '4px' }}>
+                                    <div style={{ fontSize: '14px', fontWeight: 700, color: 'var(--color-slate-900)', marginTop: '4px' }}>
                                         📅 {new Date(app.assessmentDate).toLocaleDateString('en-IN', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}
                                     </div>
                                 </div>
 
-                                <div style={{ background: 'white', padding: '12px 14px', borderRadius: '8px', border: `1px solid ${isAssessmentLive ? '#bfdbfe' : 'var(--color-green-200)'}` }}>
+                                <div style={{ background: 'white', padding: '12px 14px', borderRadius: '8px', border: `1px solid ${boxBorder}` }}>
                                     <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--color-slate-400)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
                                         Time Slot
                                     </div>
-                                    <div style={{ fontSize: '14px', fontWeight: 700, color: 'var(--color-green-900)', marginTop: '4px' }}>
+                                    <div style={{ fontSize: '14px', fontWeight: 700, color: 'var(--color-slate-900)', marginTop: '4px' }}>
                                         ⏰ {app.assessmentTimeSlot || new Date(app.assessmentDate).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}
                                     </div>
                                 </div>
 
                                 {app.assignedDoctor && (
-                                    <div style={{ background: 'white', padding: '12px 14px', borderRadius: '8px', border: `1px solid ${isAssessmentLive ? '#bfdbfe' : 'var(--color-green-200)'}` }}>
+                                    <div style={{ background: 'white', padding: '12px 14px', borderRadius: '8px', border: `1px solid ${boxBorder}` }}>
                                         <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--color-slate-400)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
                                             Evaluating Doctor
                                         </div>
-                                        <div style={{ fontSize: '13.5px', fontWeight: 700, color: 'var(--color-green-900)', marginTop: '4px' }}>
+                                        <div style={{ fontSize: '13.5px', fontWeight: 700, color: 'var(--color-slate-900)', marginTop: '4px' }}>
                                             👨‍⚕️ Dr. {app.assignedDoctor.name || 'Medical Officer'}
                                         </div>
                                     </div>
                                 )}
                             </div>
 
-                            {/* Request Reschedule Option when assessment is live */}
-                            {isAssessmentLive && (
-                                <div style={{ marginTop: '14px', paddingTop: '14px', borderTop: '1px solid #bfdbfe' }}>
+                            {/* Request Reschedule Option when assessment is live or passed/unattended */}
+                            {canRequestReschedule && (
+                                <div style={{ marginTop: '14px', paddingTop: '14px', borderTop: `1px solid ${boxBorder}` }}>
                                     {app.rescheduleRequest?.requested ? (
                                         <div style={{
                                             padding: '10px 12px', borderRadius: '8px',
@@ -314,8 +319,8 @@ const ApplicationDetail = () => {
                                         </div>
                                     ) : (
                                         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', flexWrap: 'wrap' }}>
-                                            <span style={{ fontSize: '12.5px', color: '#1e40af' }}>
-                                                Unable to attend this session?
+                                            <span style={{ fontSize: '12.5px', color: subColor }}>
+                                                {isAssessmentPassed ? 'Missed this session? Request a new assessment slot.' : 'Unable to attend this session?'}
                                             </span>
                                             <button
                                                 type="button"

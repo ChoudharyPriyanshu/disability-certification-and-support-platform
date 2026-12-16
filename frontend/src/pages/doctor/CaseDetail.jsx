@@ -5,6 +5,7 @@ import DashboardLayout from '../../layouts/DashboardLayout'
 import { AlertCircle, CheckCircle, FileText, Download, Eye, XCircle, FileQuestion, History, RefreshCw, ShieldAlert, Clock } from 'lucide-react'
 import { motion } from 'framer-motion'
 import toast from 'react-hot-toast'
+import { getAssessmentState } from '../../utils/assessmentUtils'
 
 const DISABILITY_TYPES = [
     'Locomotor', 'Visual', 'Hearing', 'Speech & Language',
@@ -490,46 +491,7 @@ const CaseDetail = () => {
 
                         {(() => {
                             const isScheduled = !!caseData.assessmentDate || ['ASSESSMENT_SCHEDULED', 'EVALUATION_SUBMITTED', 'ASSESSMENT_COMPLETED', 'DOCTOR_APPROVED', 'APPROVED'].includes(caseData.status)
-
-                            const getAssessmentRange = (dateVal, slotVal) => {
-                                if (!dateVal) return { startTs: null, endTs: null }
-                                const d = new Date(dateVal)
-                                if (isNaN(d.getTime())) return { startTs: null, endTs: null }
-
-                                const parseTimeOnDate = (timeStr) => {
-                                    const timeMatch = timeStr.match(/(\d{1,2}):(\d{2})\s*(AM|PM)?/i)
-                                    if (!timeMatch) return null
-                                    let hour = parseInt(timeMatch[1], 10)
-                                    const min = parseInt(timeMatch[2], 10)
-                                    const period = timeMatch[3]?.toUpperCase()
-                                    if (period === 'PM' && hour < 12) hour += 12
-                                    if (period === 'AM' && hour === 12) hour = 0
-                                    const localDate = new Date(d)
-                                    localDate.setHours(hour, min, 0, 0)
-                                    return localDate.getTime()
-                                }
-
-                                if (slotVal && typeof slotVal === 'string') {
-                                    const matches = slotVal.match(/\d{1,2}:\d{2}\s*(?:AM|PM)?/gi)
-                                    if (matches && matches.length >= 2) {
-                                        const startTs = parseTimeOnDate(matches[0])
-                                        const endTs = parseTimeOnDate(matches[1])
-                                        return { startTs, endTs }
-                                    }
-                                    if (matches && matches.length === 1) {
-                                        const startTs = parseTimeOnDate(matches[0])
-                                        return { startTs, endTs: startTs ? startTs + 60 * 60 * 1000 : null }
-                                    }
-                                }
-                                const startTs = d.getTime()
-                                return { startTs, endTs: startTs + 60 * 60 * 1000 }
-                            }
-
-                            const { startTs, endTs } = getAssessmentRange(caseData.assessmentDate, caseData.assessmentTimeSlot)
-                            const now = Date.now()
-                            const isFuture = startTs ? startTs > now : false
-                            const isPastDue = Boolean(caseData.assessmentDate && endTs && endTs < now)
-                            const isLive = Boolean(caseData.assessmentDate && startTs && startTs <= now && (!endTs || endTs >= now))
+                            const { isFuture, isLive, isPassed: isPastDue } = getAssessmentState(caseData)
                             const isFormInactive = !isScheduled || isFuture || isPastDue
 
                             return (
@@ -560,7 +522,7 @@ const CaseDetail = () => {
                                                 className={`badge ${isPastDue ? 'badge-scheduled' : isLive ? 'badge-completed' : 'badge-assigned'}`}
                                                 style={{ fontSize: '11px' }}
                                             >
-                                                {isPastDue ? 'Date Passed' : isLive ? 'Live Now' : 'Upcoming'}
+                                                {isPastDue ? 'Passed / Unattended' : isLive ? 'Live Now' : 'Upcoming'}
                                             </span>
                                         </div>
                                     )}

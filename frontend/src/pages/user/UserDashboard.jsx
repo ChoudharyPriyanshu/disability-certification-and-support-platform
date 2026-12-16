@@ -5,6 +5,7 @@ import { applicationService, certificateService } from '../../services/apiServic
 import DashboardLayout from '../../layouts/DashboardLayout'
 import { FileText, Award, Clock, CheckCircle, ChevronRight, AlertCircle } from 'lucide-react'
 import { motion } from 'framer-motion'
+import { getAssessmentState } from '../../utils/assessmentUtils'
 
 const statusLabel = {
     SUBMITTED: { text: 'Submitted', cls: 'badge-submitted' },
@@ -19,27 +20,6 @@ const statusLabel = {
     SECONDARY_REVIEW: { text: 'Secondary Review', cls: 'badge-assigned' },
     APPROVED: { text: 'Approved', cls: 'badge-approved' },
     REJECTED: { text: 'Rejected', cls: 'badge-rejected' },
-}
-
-const getAssessmentTimestamp = (dateVal, slotVal) => {
-    if (!dateVal) return null
-    const d = new Date(dateVal)
-    if (isNaN(d.getTime())) return null
-
-    if (slotVal && typeof slotVal === 'string') {
-        const timeMatch = slotVal.match(/(\d{1,2}):(\d{2})\s*(AM|PM)?/i)
-        if (timeMatch) {
-            let hour = parseInt(timeMatch[1], 10)
-            const min = parseInt(timeMatch[2], 10)
-            const period = timeMatch[3]?.toUpperCase()
-            if (period === 'PM' && hour < 12) hour += 12
-            if (period === 'AM' && hour === 12) hour = 0
-            const localDate = new Date(d)
-            localDate.setHours(hour, min, 0, 0)
-            return localDate.getTime()
-        }
-    }
-    return d.getTime()
 }
 
 const UserDashboard = () => {
@@ -116,14 +96,21 @@ const UserDashboard = () => {
                         </motion.div>
                     )}
 
-                    {/* Upcoming / Live Assessment Appointment Banner */}
+                    {/* Upcoming / Live / Passed Assessment Appointment Banner */}
                     {applications.some((a) => a.status === 'ASSESSMENT_SCHEDULED') && (() => {
                         const scheduledApp = applications.find((a) => a.status === 'ASSESSMENT_SCHEDULED')
-                        const targetTs = getAssessmentTimestamp(scheduledApp?.assessmentDate, scheduledApp?.assessmentTimeSlot)
-                        const isLive = Boolean(targetTs && targetTs <= Date.now())
+                        const { isLive, isPassed } = getAssessmentState(scheduledApp)
                         const isRescheduleRequested = scheduledApp?.rescheduleRequest?.requested === true
                         const timeLabel = scheduledApp?.assessmentTimeSlot || (scheduledApp?.assessmentDate ? new Date(scheduledApp.assessmentDate).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) : '')
                         const dateLabel = scheduledApp?.assessmentDate ? new Date(scheduledApp.assessmentDate).toLocaleDateString('en-IN', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }) : ''
+
+                        const cardBg = isPassed ? 'var(--color-amber-50)' : isLive ? '#eff6ff' : 'var(--color-green-50)'
+                        const cardBorder = isPassed ? 'var(--color-amber-200)' : isLive ? '#bfdbfe' : 'var(--color-green-200)'
+                        const cardAccent = isPassed ? 'var(--color-amber-600)' : isLive ? '#2563eb' : 'var(--color-green-600)'
+                        const iconBg = isPassed ? 'var(--color-amber-100)' : isLive ? '#dbeafe' : 'var(--color-green-100)'
+                        const iconColor = isPassed ? 'var(--color-amber-700)' : isLive ? '#1d4ed8' : 'var(--color-green-700)'
+                        const titleColor = isPassed ? 'var(--color-amber-900)' : isLive ? '#1e3a8a' : 'var(--color-green-900)'
+                        const subColor = isPassed ? 'var(--color-amber-800)' : isLive ? '#1e40af' : 'var(--color-green-800)'
 
                         return (
                             <motion.div
@@ -131,27 +118,38 @@ const UserDashboard = () => {
                                 animate={{ opacity: 1, y: 0 }}
                                 className="card"
                                 style={{
-                                    background: isLive ? '#eff6ff' : 'var(--color-green-50)',
-                                    borderColor: isLive ? '#bfdbfe' : 'var(--color-green-200)',
-                                    borderLeft: `4px solid ${isLive ? '#2563eb' : 'var(--color-green-600)'}`,
+                                    background: cardBg,
+                                    borderColor: cardBorder,
+                                    borderLeft: `4px solid ${cardAccent}`,
                                 }}
                             >
                                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '16px', flexWrap: 'wrap' }}>
                                     <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
                                         <div style={{
                                             width: '38px', height: '38px', borderRadius: '50%',
-                                            background: isLive ? '#dbeafe' : 'var(--color-green-100)',
+                                            background: iconBg,
                                             display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
                                         }}>
-                                            <Clock size={20} color={isLive ? '#1d4ed8' : 'var(--color-green-700)'} />
+                                            <Clock size={20} color={iconColor} />
                                         </div>
                                         <div>
                                             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                                                <h3 style={{ fontSize: '14px', fontWeight: 700, color: isLive ? '#1e3a8a' : 'var(--color-green-900)', margin: 0 }}>
-                                                    {isLive
-                                                        ? `Assessment is Live — Please Attend (${dateLabel} · ${timeLabel})`
-                                                        : `Upcoming Assessment: ${dateLabel} (${timeLabel})`}
+                                                <h3 style={{ fontSize: '14px', fontWeight: 700, color: titleColor, margin: 0 }}>
+                                                    {isPassed
+                                                        ? `Assessment Passed / Unattended (${dateLabel} · ${timeLabel})`
+                                                        : isLive
+                                                            ? `Assessment is Live — Please Attend (${dateLabel} · ${timeLabel})`
+                                                            : `Upcoming Assessment: ${dateLabel} (${timeLabel})`}
                                                 </h3>
+                                                {isPassed && (
+                                                    <span style={{
+                                                        fontSize: '10px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em',
+                                                        padding: '2px 8px', borderRadius: '999px',
+                                                        background: 'var(--color-amber-600)', color: 'white',
+                                                    }}>
+                                                        Passed / Unattended
+                                                    </span>
+                                                )}
                                                 {isLive && (
                                                     <span style={{
                                                         fontSize: '10px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em',
@@ -162,15 +160,17 @@ const UserDashboard = () => {
                                                     </span>
                                                 )}
                                             </div>
-                                            <p style={{ fontSize: '12.5px', color: isLive ? '#1e40af' : 'var(--color-green-800)', margin: '2px 0 0 0' }}>
-                                                {isLive
-                                                    ? `Your assessment with Dr. ${scheduledApp.assignedDoctor?.name || 'Medical Officer'} has started. Please attend on time or request a reschedule if needed.`
-                                                    : <>Assigned Specialist: Dr. <strong>{scheduledApp.assignedDoctor?.name || 'Medical Officer'}</strong></>}
+                                            <p style={{ fontSize: '12.5px', color: subColor, margin: '2px 0 0 0' }}>
+                                                {isPassed
+                                                    ? 'The scheduled assessment window has passed without an evaluation. You can request a reschedule from the Medical Authority.'
+                                                    : isLive
+                                                        ? `Your assessment with Dr. ${scheduledApp.assignedDoctor?.name || 'Medical Officer'} has started. Please attend on time or request a reschedule if needed.`
+                                                        : <>Assigned Specialist: Dr. <strong>{scheduledApp.assignedDoctor?.name || 'Medical Officer'}</strong></>}
                                             </p>
                                         </div>
                                     </div>
                                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                                        {isLive && (
+                                        {(isLive || isPassed) && (
                                             isRescheduleRequested ? (
                                                 <span className="badge badge-scheduled" style={{ fontSize: '11.5px', padding: '5px 10px' }}>
                                                     Reschedule Requested
@@ -189,12 +189,12 @@ const UserDashboard = () => {
                                             to={`/my-applications/${scheduledApp._id}`}
                                             className="btn btn-primary btn-sm"
                                             style={{
-                                                background: isLive ? '#1d4ed8' : 'var(--color-green-700)',
-                                                borderColor: isLive ? '#1e40af' : 'var(--color-green-800)',
+                                                background: isPassed ? 'var(--color-amber-700)' : isLive ? '#1d4ed8' : 'var(--color-green-700)',
+                                                borderColor: isPassed ? 'var(--color-amber-800)' : isLive ? '#1e40af' : 'var(--color-green-800)',
                                                 color: 'white', whiteSpace: 'nowrap',
                                             }}
                                         >
-                                            {isLive ? 'Attend / View' : 'View Appointment'} <ChevronRight size={14} />
+                                            {isPassed ? 'View Details' : isLive ? 'Attend / View' : 'View Appointment'} <ChevronRight size={14} />
                                         </Link>
                                     </div>
                                 </div>

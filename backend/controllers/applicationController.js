@@ -644,7 +644,31 @@ const scheduleAssessment = async (req, res, next) => {
             });
         }
 
-        const canReschedule = application.status === 'ASSESSMENT_SCHEDULED' && application.rescheduleRequest?.requested;
+        const isSlotPassed = (() => {
+            if (application.status !== 'ASSESSMENT_SCHEDULED' || !application.assessmentDate) return false;
+            const d = new Date(application.assessmentDate);
+            if (isNaN(d.getTime())) return false;
+            let endTs = d.getTime() + 60 * 60 * 1000;
+            if (application.assessmentTimeSlot && typeof application.assessmentTimeSlot === 'string') {
+                const matches = application.assessmentTimeSlot.match(/\d{1,2}:\d{2}\s*(?:AM|PM)?/gi);
+                if (matches && matches.length >= 2) {
+                    const m = matches[1].match(/(\d{1,2}):(\d{2})\s*(AM|PM)?/i);
+                    if (m) {
+                        let hour = parseInt(m[1], 10);
+                        const min = parseInt(m[2], 10);
+                        const period = m[3]?.toUpperCase();
+                        if (period === 'PM' && hour < 12) hour += 12;
+                        if (period === 'AM' && hour === 12) hour = 0;
+                        const endDate = new Date(d);
+                        endDate.setHours(hour, min, 0, 0);
+                        endTs = endDate.getTime();
+                    }
+                }
+            }
+            return endTs < Date.now();
+        })();
+
+        const canReschedule = application.status === 'ASSESSMENT_SCHEDULED' && (application.rescheduleRequest?.requested || isSlotPassed);
         if (!['DOCTOR_ASSIGNED', 'SECONDARY_REVIEW'].includes(application.status) && !canReschedule) {
             return res.status(400).json({
                 success: false,

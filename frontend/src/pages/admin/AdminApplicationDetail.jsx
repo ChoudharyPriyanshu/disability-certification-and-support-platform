@@ -6,6 +6,7 @@ import DashboardLayout from '../../layouts/DashboardLayout'
 import { CheckCircle, XCircle, Stethoscope, Calendar, User, AlertCircle, Award, ShieldAlert, RefreshCw, FileQuestion, History, Clock, Sun, Sunset, Check, FileText, Eye, Download } from 'lucide-react'
 import { motion } from 'framer-motion'
 import toast from 'react-hot-toast'
+import { getAssessmentState } from '../../utils/assessmentUtils'
 
 const BADGE_MAP = {
     SUBMITTED: 'badge-submitted', UNDER_REVIEW: 'badge-review',
@@ -164,11 +165,13 @@ const AdminApplicationDetail = () => {
     const isReceivedStage = ['SUBMITTED', 'UNDER_REVIEW'].includes(app.status)
     const isDocApprovedByDoctor = app.documentsApprovedByDoctor === true
     const isAssignedDoctorStage = ['DOCTOR_ASSIGNED', 'SECONDARY_REVIEW'].includes(app.status)
+    const assessmentState = getAssessmentState(app)
+    const isAssessmentPassed = app.status === 'ASSESSMENT_SCHEDULED' && assessmentState.isPassed
     const isRescheduleRequested = app.status === 'ASSESSMENT_SCHEDULED' && app.rescheduleRequest?.requested === true
 
     const canReview = app.status === 'SUBMITTED'
     const canAssign = isReceivedStage
-    const canSchedule = (isAssignedDoctorStage && isDocApprovedByDoctor) || isRescheduleRequested
+    const canSchedule = (isAssignedDoctorStage && isDocApprovedByDoctor) || isRescheduleRequested || isAssessmentPassed
     const canApprove = isDoctorApproved
     const canReject = (isReceivedStage && !app.assignedDoctor) || isDoctorApproved
     const canGenCert = isApproved
@@ -519,9 +522,19 @@ const AdminApplicationDetail = () => {
                             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '12px' }}>
                                 <Calendar size={18} color="var(--color-blue-700)" />
                                 <h3 style={{ fontSize: '15px', color: 'var(--color-slate-900)' }}>
-                                    {isRescheduleRequested ? 'Reschedule Assessment' : 'Schedule Assessment'}
+                                    {(isRescheduleRequested || isAssessmentPassed) ? 'Reschedule Assessment' : 'Schedule Assessment'}
                                 </h3>
                             </div>
+
+                            {/* Assessment Passed / Unattended Notice */}
+                            {isAssessmentPassed && !isRescheduleRequested && (
+                                <div style={{ fontSize: '12.5px', color: 'var(--color-amber-900)', background: 'var(--color-amber-50)', padding: '10px 12px', borderRadius: '6px', border: '1px solid var(--color-amber-200)', marginBottom: '14px', display: 'flex', alignItems: 'flex-start', gap: '8px', lineHeight: 1.4 }}>
+                                    <AlertCircle size={16} color="var(--color-amber-700)" style={{ flexShrink: 0, marginTop: '2px' }} />
+                                    <div>
+                                        <strong>Assessment Passed / Unattended:</strong> The scheduled assessment window ({new Date(app.assessmentDate).toLocaleDateString('en-IN')}{app.assessmentTimeSlot ? ` · ${app.assessmentTimeSlot}` : ''}) has passed without a submitted doctor evaluation. You can assign a new assessment slot below.
+                                    </div>
+                                </div>
+                            )}
 
                             {/* Reschedule Request Notice */}
                             {isRescheduleRequested && (
