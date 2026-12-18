@@ -92,9 +92,10 @@ const registerUser = async (req, res, next) => {
 };
 
 /**
- * @desc    Register admin (protected — use for seeding or super-admin flow)
+ * @desc    Register a new admin / Medical Authority account
  * @route   POST /api/auth/admin/register
- * @access  Public (should be protected in production)
+ * @access  Private (Admin) — public self-registration is not allowed.
+ *          The first admin is created with `npm run create-admin`.
  */
 const registerAdmin = async (req, res, next) => {
     try {
@@ -124,11 +125,13 @@ const registerAdmin = async (req, res, next) => {
             designation: cleanDesignation,
         });
 
-        const token = generateToken(admin._id, 'ADMIN');
+        console.log(`[Auth] Admin account ${admin.email} created by admin ${req.user.email} (${req.user._id})`);
 
-        // Response — never expose password
+        // Response — never expose password. No token is issued: the account is
+        // created on behalf of someone else, who must sign in with their own credentials.
         res.status(201).json({
             success: true,
+            message: `Medical Authority account created for ${admin.email}.`,
             data: {
                 _id: admin._id,
                 name: admin.name,
@@ -136,7 +139,6 @@ const registerAdmin = async (req, res, next) => {
                 role: 'ADMIN',
                 institution: admin.institution,
                 designation: admin.designation,
-                token,
             },
         });
     } catch (error) {

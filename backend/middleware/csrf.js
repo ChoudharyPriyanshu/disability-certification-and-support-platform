@@ -31,7 +31,6 @@ const csrfProtection = (req, res, next) => {
     const exemptPaths = [
         '/api/auth/login',
         '/api/auth/register',
-        '/api/auth/admin/register',
     ];
 
     if (exemptPaths.includes(req.path)) {

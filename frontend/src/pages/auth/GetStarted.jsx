@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom'
 import AuthLayout from '../../layouts/AuthLayout'
-import { User, Building2, ArrowRight } from 'lucide-react'
+import { User, ArrowRight } from 'lucide-react'
 
 const ACCOUNT_OPTIONS = [
     {
@@ -12,16 +12,6 @@ const ACCOUNT_OPTIONS = [
         accentBg: 'var(--color-green-50)',
         accentBorder: 'var(--color-green-200)',
         accentColor: 'var(--color-green-700)',
-    },
-    {
-        to: '/register/authority',
-        icon: Building2,
-        title: 'Register as a Hospital',
-        badge: 'Medical Authority',
-        description: 'Register your hospital or medical authority to review applications, assign doctors, and issue verified disability certificates.',
-        accentBg: '#eff6ff',
-        accentBorder: '#bfdbfe',
-        accentColor: '#1e3a5f',
     },
 ]
 
@@ -112,7 +102,11 @@ const GetStarted = () => {
                 })}
             </div>
 
-            <p style={{ textAlign: 'center', marginTop: '24px', fontSize: '14px', color: 'var(--color-slate-500)' }}>
+            <p style={{ textAlign: 'center', marginTop: '20px', fontSize: '13px', color: 'var(--color-slate-500)', lineHeight: 1.55 }}>
+                Hospitals and Medical Authorities: accounts are created by an existing platform administrator.
+            </p>
+
+            <p style={{ textAlign: 'center', marginTop: '12px', fontSize: '14px', color: 'var(--color-slate-500)' }}>
                 Already have an account?{' '}
                 <Link to="/login" style={{ color: 'var(--color-green-700)', fontWeight: 600, textDecoration: 'none' }}>
                     Sign in

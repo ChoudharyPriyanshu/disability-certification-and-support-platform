@@ -155,11 +155,9 @@ const Login = () => {
             )}
 
             {form.role === 'ADMIN' && (
-                <p style={{ textAlign: 'center', marginTop: '20px', fontSize: '14px', color: 'var(--color-slate-500)' }}>
-                    New Medical Authority?{' '}
-                    <Link to="/register/authority" style={{ fontWeight: 600, color: 'var(--color-green-700)' }}>
-                        Register your institution
-                    </Link>
+                <p style={{ textAlign: 'center', marginTop: '20px', fontSize: '13px', color: 'var(--color-slate-500)', lineHeight: 1.55 }}>
+                    Medical Authority accounts are created by an existing administrator.
+                    Contact your platform administrator if you need access.
                 </p>
             )}
 

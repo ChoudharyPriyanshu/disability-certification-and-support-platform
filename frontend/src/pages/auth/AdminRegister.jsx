@@ -1,7 +1,7 @@
 import { useState, useRef, useCallback } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { useNavigate } from 'react-router-dom'
 import { authService } from '../../services/apiServices'
-import AuthLayout from '../../layouts/AuthLayout'
+import DashboardLayout from '../../layouts/DashboardLayout'
 import { AlertCircle, Eye, EyeOff, Building2, ShieldCheck } from 'lucide-react'
 import toast from 'react-hot-toast'
 import {
@@ -95,8 +95,8 @@ const AdminRegister = () => {
                 designation: form.designation.replace(/\s+/g, ' ').trim(),
             }
             await authService.registerAdmin(payload)
-            toast.success('Medical Authority account created! Please sign in.')
-            navigate('/login')
+            toast.success(`Medical Authority account created for ${payload.email}. Share the credentials securely.`)
+            navigate('/admin/dashboard')
         } catch (err) {
             const resData = err.response?.data
             // Handle structured field errors from backend
@@ -130,10 +130,11 @@ const AdminRegister = () => {
     }
 
     return (
-        <AuthLayout
-            title="Register as Medical Authority"
-            subtitle="Create a government medical authority account"
+        <DashboardLayout
+            pageTitle="Add Authority Admin"
+            pageSubtitle="Create an account for another Medical Authority administrator"
         >
+          <div className="card" style={{ maxWidth: '560px' }}>
             <div style={{
                 display: 'flex', alignItems: 'center', gap: '10px', padding: '12px 16px',
                 background: 'var(--color-green-50)', borderRadius: 'var(--radius-md)',
@@ -141,7 +142,7 @@ const AdminRegister = () => {
             }}>
                 <ShieldCheck size={18} color="var(--color-green-700)" style={{ flexShrink: 0 }} />
                 <p style={{ fontSize: '12.5px', color: 'var(--color-green-800)', lineHeight: 1.5, margin: 0 }}>
-                    Medical Authority accounts can review applications, assign doctors, approve certificates, and manage the platform.
+                    The new admin will have full Medical Authority access: reviewing applications, assigning doctors, approving and issuing certificates, and adding other admins. Only create accounts for verified officials.
                 </p>
             </div>
 
@@ -320,12 +321,8 @@ const AdminRegister = () => {
                     {loading ? <span className="spinner spinner-sm" aria-label="Creating account…" /> : 'Create Authority Account'}
                 </button>
             </form>
-
-            <p style={{ textAlign: 'center', marginTop: '20px', fontSize: '14px', color: 'var(--color-slate-500)' }}>
-                Already have an account?{' '}
-                <Link to="/login" style={{ fontWeight: 600, color: 'var(--color-green-700)' }}>Sign in</Link>
-            </p>
-        </AuthLayout>
+          </div>
+        </DashboardLayout>
     )
 }
 

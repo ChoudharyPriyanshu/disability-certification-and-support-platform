@@ -49,9 +49,11 @@ const loginLimiter = rateLimit({
 // Public routes
 router.post('/register', registerLimiter, registrationValidationRules, handleValidationErrors, registerUser);
 router.post('/login', loginLimiter, loginValidationRules, handleValidationErrors, loginUser);
-router.post('/admin/register', registerLimiter, adminRegistrationValidationRules, handleValidationErrors, registerAdmin);
 
 // Protected routes
+// Admin (Medical Authority) accounts can only be created by an existing admin.
+// The very first admin is bootstrapped from the CLI: `npm run create-admin`.
+router.post('/admin/register', protect, authorize('ADMIN'), registerLimiter, adminRegistrationValidationRules, handleValidationErrors, registerAdmin);
 router.get('/profile', protect, getProfile);
 router.put('/profile', protect, updateProfile);
 router.put('/change-password', protect, changePasswordValidationRules, handleValidationErrors, changePassword);

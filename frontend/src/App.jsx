@@ -64,7 +64,6 @@ const App = () => {
           <Route path="/verify" element={<VerifyCertificate />} />
           <Route path="/verify/:certificateNumber" element={<VerifyCertificate />} />
           <Route path="/verify/hash/:hash" element={<VerifyCertificate />} />
-          <Route path="/register/authority" element={<AdminRegister />} />
 
           {/* PwD User */}
           <Route path="/dashboard" element={
@@ -104,6 +103,9 @@ const App = () => {
           } />
           <Route path="/admin/doctors/register" element={
             <ProtectedRoute roles={['ADMIN']}><RegisterDoctor /></ProtectedRoute>
+          } />
+          <Route path="/admin/admins/register" element={
+            <ProtectedRoute roles={['ADMIN']}><AdminRegister /></ProtectedRoute>
           } />
           <Route path="/admin/doctors" element={
             <ProtectedRoute roles={['ADMIN']}><AdminDoctors /></ProtectedRoute>

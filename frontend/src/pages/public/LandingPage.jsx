@@ -347,18 +347,6 @@ const LandingPage = () => {
                                 >
                                     Register as Citizen <ArrowRight size={16} />
                                 </Link>
-                                <Link to="/register/authority"
-                                    style={{
-                                        display: 'inline-flex', alignItems: 'center', gap: '8px',
-                                        padding: '13px 24px', borderRadius: '8px',
-                                        background: 'transparent', color: 'white',
-                                        fontWeight: 600, fontSize: '15px', textDecoration: 'none',
-                                        border: '1.5px solid rgba(255,255,255,0.4)',
-                                        fontFamily: 'var(--font-sans)',
-                                    }}
-                                >
-                                    Register Authority
-                                </Link>
                             </div>
                         </div>
                     </div>
@@ -380,7 +368,6 @@ const LandingPage = () => {
                             { label: 'Verify Certificate', to: '/verify' },
                             { label: 'Sign In', to: '/login' },
                             { label: 'Register', to: '/register' },
-                            { label: 'Authority Registration', to: '/register/authority' },
                         ].map(({ label, to }) => (
                             <Link key={to} to={to} style={{ fontSize: '13px', color: 'var(--color-slate-500)', textDecoration: 'none', fontWeight: 500 }}>
                                 {label}

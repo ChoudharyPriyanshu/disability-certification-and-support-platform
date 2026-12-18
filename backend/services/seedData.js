@@ -170,9 +170,12 @@ const seedData = async () => {
         await mongoose.connect(process.env.MONGO_URI);
         console.log('✓ Connected to MongoDB');
 
-        // Seed default admin
+        // Seed default admin — DEVELOPMENT ONLY. Its credentials are public in this
+        // repository, so it is never created in production. Use `npm run create-admin`.
         const existingAdmin = await Admin.findOne({ email: 'admin@disability-cert.gov.in' });
-        if (!existingAdmin) {
+        if (process.env.NODE_ENV === 'production') {
+            console.log('• Skipping default admin in production — run `npm run create-admin` instead');
+        } else if (!existingAdmin) {
             await Admin.create({
                 name: 'Chief Medical Officer',
                 email: 'admin@disability-cert.gov.in',
