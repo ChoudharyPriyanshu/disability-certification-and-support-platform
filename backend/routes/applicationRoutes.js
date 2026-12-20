@@ -18,6 +18,7 @@ const {
     addRemarks,
     acceptDoctorRejection,
     overrideAndReassign,
+    reassignDoctor,
     getApplicationHistory,
     requestReschedule,
 } = require('../controllers/applicationController');
@@ -50,5 +51,6 @@ router.put('/:id/reject', protect, authorize('ADMIN'), rejectApplication);
 router.put('/:id/remarks', protect, authorize('ADMIN'), addRemarks);
 router.put('/:id/accept-rejection', protect, authorize('ADMIN'), acceptDoctorRejection);
 router.put('/:id/override-reassign', protect, authorize('ADMIN'), overrideAndReassign);
+router.put('/:id/reassign-doctor', protect, authorize('ADMIN'), reassignDoctor);
 
 module.exports = router;

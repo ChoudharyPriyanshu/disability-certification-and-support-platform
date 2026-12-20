@@ -1,43 +1,5 @@
 const Application = require('../models/Application');
-
-const getAssessmentRange = (dateVal, slotVal) => {
-    if (!dateVal) return { startTs: null, endTs: null };
-    const d = new Date(dateVal);
-    if (isNaN(d.getTime())) return { startTs: null, endTs: null };
-
-    const parseTimeOnDate = (timeStr) => {
-        const timeMatch = timeStr.match(/(\d{1,2}):(\d{2})\s*(AM|PM)?/i);
-        if (!timeMatch) return null;
-        let hour = parseInt(timeMatch[1], 10);
-        const min = parseInt(timeMatch[2], 10);
-        const period = timeMatch[3]?.toUpperCase();
-
-        if (period === 'PM' && hour < 12) hour += 12;
-        if (period === 'AM' && hour === 12) hour = 0;
-
-        const localDate = new Date(d);
-        localDate.setHours(hour, min, 0, 0);
-        return localDate.getTime();
-    };
-
-    if (slotVal && typeof slotVal === 'string') {
-        const matches = slotVal.match(/\d{1,2}:\d{2}\s*(?:AM|PM)?/gi);
-        if (matches && matches.length >= 2) {
-            return {
-                startTs: parseTimeOnDate(matches[0]),
-                endTs: parseTimeOnDate(matches[1]),
-            };
-        }
-        if (matches && matches.length === 1) {
-            const startTs = parseTimeOnDate(matches[0]);
-            return { startTs, endTs: startTs ? startTs + 60 * 60 * 1000 : null };
-        }
-    }
-    const startTs = d.getTime();
-    return { startTs, endTs: startTs + 60 * 60 * 1000 };
-};
-
-const getAssessmentTimestamp = (dateVal, slotVal) => getAssessmentRange(dateVal, slotVal).startTs;
+const { getAssessmentWindow } = require('../utils/assessmentWindow');
 
 /**
  * @desc    Get doctor's assigned cases
@@ -129,7 +91,7 @@ const submitEvaluation = async (req, res, next) => {
 
         // Check if scheduled physical assessment date/time is currently active (not future and not past end time)
         if (application.assessmentDate) {
-            const { startTs, endTs } = getAssessmentRange(application.assessmentDate, application.assessmentTimeSlot);
+            const { startTs, endTs } = getAssessmentWindow(application);
             const formattedDate = new Date(application.assessmentDate).toLocaleDateString('en-IN');
             const timeSlot = application.assessmentTimeSlot || new Date(application.assessmentDate).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
             const now = Date.now();
@@ -417,7 +379,7 @@ const requestReschedule = async (req, res, next) => {
             });
         }
 
-        const targetTimestamp = getAssessmentTimestamp(application.assessmentDate, application.assessmentTimeSlot);
+        const targetTimestamp = getAssessmentWindow(application).startTs;
         if (!targetTimestamp || targetTimestamp > Date.now()) {
             return res.status(400).json({
                 success: false,

@@ -9,7 +9,8 @@ const {
     getProfile,
     updateProfile,
     getDoctors,
-    deleteDoctor,
+    deactivateDoctor,
+    activateDoctor,
     changePassword,
 } = require('../controllers/authController');
 const { protect, authorize } = require('../middleware/auth');
@@ -59,6 +60,9 @@ router.put('/profile', protect, updateProfile);
 router.put('/change-password', protect, changePasswordValidationRules, handleValidationErrors, changePassword);
 router.post('/doctor/register', protect, authorize('ADMIN'), doctorRegistrationValidationRules, handleValidationErrors, registerDoctor);
 router.get('/doctors', protect, authorize('ADMIN'), getDoctors);
-router.delete('/doctors/:id', protect, authorize('ADMIN'), deleteDoctor);
+// Doctors are never hard-deleted (W-1): DELETE is kept as an alias for deactivation
+router.put('/doctors/:id/deactivate', protect, authorize('ADMIN'), deactivateDoctor);
+router.put('/doctors/:id/activate', protect, authorize('ADMIN'), activateDoctor);
+router.delete('/doctors/:id', protect, authorize('ADMIN'), deactivateDoctor);
 
 module.exports = router;

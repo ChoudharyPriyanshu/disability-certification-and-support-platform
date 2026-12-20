@@ -6,6 +6,7 @@ import { AlertCircle, CheckCircle, FileText, Download, Eye, XCircle, FileQuestio
 import { motion } from 'framer-motion'
 import toast from 'react-hot-toast'
 import { getAssessmentState } from '../../utils/assessmentUtils'
+import { openProtectedFile, downloadProtectedFile, applicationDocumentPath } from '../../utils/fileAccess'
 
 const DISABILITY_TYPES = [
     'Locomotor', 'Visual', 'Hearing', 'Speech & Language',
@@ -219,16 +220,16 @@ const CaseDetail = () => {
                                         </div>
                                     </div>
                                     <div style={{ display: 'flex', gap: '6px', flexShrink: 0 }}>
-                                        <a href={doc.url} target="_blank" rel="noreferrer"
+                                        <button type="button" onClick={() => openProtectedFile(applicationDocumentPath(caseData._id, doc._id))}
                                             className="btn btn-ghost btn-sm"
                                             style={{ padding: '5px 10px', fontSize: '12px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
                                             <Eye size={13} /> View
-                                        </a>
-                                        <a href={doc.url} download={doc.name}
+                                        </button>
+                                        <button type="button" onClick={() => downloadProtectedFile(applicationDocumentPath(caseData._id, doc._id), doc.name)}
                                             className="btn btn-ghost btn-sm"
                                             style={{ padding: '5px 10px', fontSize: '12px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
                                             <Download size={13} /> Download
-                                        </a>
+                                        </button>
                                     </div>
                                 </div>
                             ))}

@@ -3,6 +3,7 @@ import { certificateService } from '../../services/apiServices'
 import DashboardLayout from '../../layouts/DashboardLayout'
 import { Award, Download, Eye, Shield } from 'lucide-react'
 import { motion } from 'framer-motion'
+import { downloadProtectedFile, certificateDownloadPath } from '../../utils/fileAccess'
 
 const MyCertificates = () => {
     const [certificates, setCertificates] = useState([])
@@ -93,16 +94,13 @@ const MyCertificates = () => {
 
                             {/* Actions */}
                             <div style={{ display: 'flex', gap: '10px' }}>
-                                <a
-                                    href={certificateService.getDownloadUrl(cert)}
-                                    download={`certificate-${cert.certificateNumber || 'pdf'}.pdf`}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
+                                <button
+                                    type="button"
+                                    onClick={() => downloadProtectedFile(certificateDownloadPath(cert._id), `certificate-${cert.certificateNumber || 'pdf'}.pdf`)}
                                     className="btn btn-primary btn-sm"
-                                    style={{ textDecoration: 'none' }}
                                 >
                                     <Download size={14} /> Download PDF
-                                </a>
+                                </button>
                                 <a
                                     href={`/verify/${cert.certificateNumber}`}
                                     target="_blank"

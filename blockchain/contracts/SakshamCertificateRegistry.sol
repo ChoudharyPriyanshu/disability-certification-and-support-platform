@@ -1,15 +1,25 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
-import "@openzeppelin/contracts/access/Ownable.sol";
+import "@openzeppelin/contracts/access/AccessControl.sol";
 
 /**
  * @title SakshamCertificateRegistry
  * @notice Immutable, privacy-compliant certificate registry for the SAKSHAM Disability Certification Platform.
  * @dev Stores non-sensitive certificate metadata on-chain to act as an immutable verification registry.
  * Does NOT store any personally identifiable information (PII) such as Aadhaar, applicant name, address, or medical files.
+ *
+ * Access model (role-based, replaces single-owner Ownable):
+ *  - DEFAULT_ADMIN_ROLE: held by a cold wallet or multisig (e.g. a Safe). Grants/revokes
+ *    ISSUER_ROLE and can revoke certificates. Never used by the backend server.
+ *  - ISSUER_ROLE: held by the backend's hot wallet. Can issue and revoke certificates.
+ * If the backend key is ever compromised, the admin revokes its ISSUER_ROLE and grants
+ * the role to a fresh wallet — without redeploying and without losing any certificates.
  */
-contract SakshamCertificateRegistry is Ownable {
+contract SakshamCertificateRegistry is AccessControl {
+
+    /// @notice Role allowed to issue and revoke certificates (the backend hot wallet)
+    bytes32 public constant ISSUER_ROLE = keccak256("ISSUER_ROLE");
 
     /// @notice Certificate status enum (Active = 0, Revoked = 1)
     enum CertificateStatus {
@@ -50,6 +60,7 @@ contract SakshamCertificateRegistry is Ownable {
     error CertificateAlreadyExists(string certificateId);
     error CertificateNotFound(string certificateId);
     error CertificateAlreadyRevoked(string certificateId);
+    error ZeroAddress();
 
     // Events
     event CertificateIssued(
@@ -72,9 +83,23 @@ contract SakshamCertificateRegistry is Ownable {
     );
 
     /**
-     * @dev Initializes the contract setting the contract deployer as the initial owner.
+     * @param admin  Account receiving DEFAULT_ADMIN_ROLE (cold wallet / multisig)
+     * @param issuer Account receiving ISSUER_ROLE (backend hot wallet)
      */
-    constructor() Ownable(msg.sender) {}
+    constructor(address admin, address issuer) {
+        if (admin == address(0) || issuer == address(0)) revert ZeroAddress();
+        _grantRole(DEFAULT_ADMIN_ROLE, admin);
+        _grantRole(ISSUER_ROLE, issuer);
+    }
+
+    /// @dev Revocation is allowed for issuers and for the admin (e.g. to undo certificates
+    ///      minted with a compromised issuer key after that key's role was removed).
+    modifier onlyIssuerOrAdmin() {
+        if (!hasRole(ISSUER_ROLE, msg.sender) && !hasRole(DEFAULT_ADMIN_ROLE, msg.sender)) {
+            revert AccessControlUnauthorizedAccount(msg.sender, ISSUER_ROLE);
+        }
+        _;
+    }
 
     /**
      * @notice Issue a new disability certificate on-chain.
@@ -96,7 +121,7 @@ contract SakshamCertificateRegistry is Ownable {
         string memory disabilityCategory,
         uint8 disabilityPercentage,
         uint16 version
-    ) external onlyOwner {
+    ) external onlyRole(ISSUER_ROLE) {
         if (bytes(certificateId).length == 0) revert EmptyCertificateId();
         if (bytes(certificateHash).length == 0) revert EmptyCertificateHash();
         if (bytes(authorityId).length == 0) revert EmptyAuthorityId();
@@ -164,7 +189,7 @@ contract SakshamCertificateRegistry is Ownable {
      * @notice Revoke an existing active certificate.
      * @param certificateId Unique certificate identifier to revoke
      */
-    function revokeCertificate(string memory certificateId) external onlyOwner {
+    function revokeCertificate(string memory certificateId) external onlyIssuerOrAdmin {
         if (!_exists[certificateId]) revert CertificateNotFound(certificateId);
         if (_certificates[certificateId].status == CertificateStatus.Revoked) {
             revert CertificateAlreadyRevoked(certificateId);

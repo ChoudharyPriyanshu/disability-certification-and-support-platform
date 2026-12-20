@@ -143,7 +143,10 @@ const applicationSchema = new mongoose.Schema(
             ref: 'Doctor',
         },
         assessmentDate: Date,
-        assessmentTimeSlot: String,
+        assessmentTimeSlot: String, // display label only, e.g. "10:00 AM - 11:00 AM"
+        // Absolute UTC instants of the slot window — the source of truth for timing checks
+        assessmentStartAt: Date,
+        assessmentEndAt: Date,
         rescheduleRequest: {
             requested: { type: Boolean, default: false },
             requestedAt: Date,
@@ -178,6 +181,13 @@ const applicationSchema = new mongoose.Schema(
                 },
             ],
             submittedAt: Date,
+        },
+
+        // DB-level lock preventing concurrent certificate generation for this
+        // application (works across restarts and multiple server instances)
+        certificateGenerationLockedAt: {
+            type: Date,
+            default: null,
         },
 
         // Admin actions

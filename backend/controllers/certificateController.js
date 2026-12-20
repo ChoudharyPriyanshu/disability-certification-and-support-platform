@@ -1,15 +1,18 @@
 const crypto = require('crypto');
 const fs = require('fs');
-const path = require('path');
 const Certificate = require('../models/Certificate');
 const Application = require('../models/Application');
-const User = require('../models/User');
 const Admin = require('../models/Admin');
+const Doctor = require('../models/Doctor');
 const generateCertificatePDF = require('../utils/generateCertificate');
 const blockchainService = require('../services/blockchainService');
+const { resolveUploadPath } = require('../utils/uploadPaths');
 
-// In-memory mutex lock map to prevent concurrent duplicate generation requests for the same applicationId
-const activeGenerations = new Set();
+// A generation lock older than this is considered abandoned (e.g. server crashed mid-way)
+const LOCK_STALE_MS = 15 * 60 * 1000;
+
+// Certificate states that exist on-chain and may be shown/downloaded/verified
+const ISSUED_STATES = ['CONFIRMED', 'REVOKED'];
 
 const maskName = (name) => {
     if (!name || typeof name !== 'string') return 'N/A';
@@ -23,46 +26,267 @@ const maskName = (name) => {
         .join(' ');
 };
 
+const sha256File = (filePath) => crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
+
+// ───────────────────────── DB-level generation lock ─────────────────────────
+const acquireGenerationLock = (applicationId) => Application.findOneAndUpdate(
+    {
+        _id: applicationId,
+        $or: [
+            { certificateGenerationLockedAt: null },
+            { certificateGenerationLockedAt: { $lt: new Date(Date.now() - LOCK_STALE_MS) } },
+        ],
+    },
+    { $set: { certificateGenerationLockedAt: new Date() } },
+    { new: true }
+);
+
+const releaseGenerationLock = (applicationId) => Application.updateOne(
+    { _id: applicationId },
+    { $set: { certificateGenerationLockedAt: null } }
+).catch((err) => console.error(`[CertificateController] Failed to release generation lock for ${applicationId}:`, err.message));
+
+// ───────────────────────── PDF building ─────────────────────────
+const buildCertificatePdf = async ({ application, certificateNumber, issuedByName, issuedDate }) => {
+    const certificateData = {
+        certificateNumber,
+        applicantId: application.applicant._id || application.applicant,
+        applicantName: application.applicantName || application.applicant.name,
+        dateOfBirth: application.dateOfBirth || application.applicant.dateOfBirth,
+        gender: application.gender || application.applicant.gender,
+        address: application.address || application.applicant.address,
+        disabilityType: application.doctorEvaluation?.disabilityType || application.disabilityType,
+        disabilityPercentage: application.doctorEvaluation?.disabilityPercentage || 0,
+        doctorName: application.assignedDoctor?.name,
+        issuedByName,
+        issuedDate,
+        validUntil: null,
+        // A file cannot contain its own hash; the real hash is stored in the DB and on-chain
+        certificateHash: `PENDING-SHA256-${certificateNumber}`,
+    };
+
+    const pdfResult = await generateCertificatePDF(certificateData);
+    const pdfHash = sha256File(pdfResult.filePath);
+    console.log(`[CertificateController] Calculated PDF SHA-256 Hash for ${certificateNumber}: ${pdfHash}`);
+    return { pdfResult, pdfHash, certificateData };
+};
+
+const buildChainParams = (cert) => ({
+    certificateId: cert.certificateNumber,
+    certificateHash: cert.certificateHash,
+    authorityId: cert.onChainMeta?.authorityId || cert.issuedBy.toString(),
+    doctorId: cert.onChainMeta?.doctorId || 'DOC-UNKNOWN',
+    hospitalId: cert.onChainMeta?.hospitalId || 'HOSP-SAKSHAM',
+    disabilityCategory: cert.disabilityType,
+    disabilityPercentage: cert.disabilityPercentage,
+    version: cert.certificateVersion || 1,
+});
+
+// ───────────────────────── Issuance state transitions ─────────────────────────
+const markConfirmed = async (cert, { transactionHash, contractAddress, blockNumber, network, certificateVersion }) => {
+    cert.blockchainStatus = 'CONFIRMED';
+    if (transactionHash) {
+        cert.transactionHash = transactionHash;
+        cert.blockchainTxHash = transactionHash;
+    }
+    cert.contractAddress = contractAddress || cert.contractAddress;
+    cert.blockchainNetwork = network || blockchainService.getNetworkLabel();
+    if (blockNumber) cert.blockchainBlockNumber = blockNumber;
+    cert.certificateVersion = certificateVersion || cert.certificateVersion || 1;
+    cert.isVerified = true;
+    cert.blockchainError = null;
+    await cert.save();
+    return cert;
+};
+
+const markFailed = async (cert, message) => {
+    cert.blockchainStatus = 'FAILED';
+    cert.blockchainError = message;
+    try {
+        await cert.save();
+    } catch (err) {
+        console.error(`[CertificateController] Could not record failure for ${cert.certificateNumber}:`, err.message);
+    }
+};
+
+/**
+ * Send the issuance transaction for a PENDING/FAILED certificate record and wait for it.
+ * The record already exists in MongoDB, so a failure at ANY point here leaves a
+ * resumable state rather than an orphaned on-chain certificate.
+ */
+const submitAndConfirm = async (cert, res) => {
+    cert.blockchainStatus = 'PENDING';
+    cert.blockchainError = null;
+    cert.lastAttemptAt = new Date();
+    await cert.save();
+
+    let txResult;
+    try {
+        txResult = await blockchainService.issueCertificateOnChain(buildChainParams(cert), {
+            onSubmitted: async (txHash) => {
+                // Persist the tx hash BEFORE waiting, so a later failure can be reconciled
+                try {
+                    cert.transactionHash = txHash;
+                    cert.blockchainTxHash = txHash;
+                    await cert.save();
+                } catch (err) {
+                    console.error(`[CertificateController] Could not persist tx hash ${txHash}:`, err.message);
+                }
+            },
+        });
+    } catch (chainError) {
+        if (chainError.code === 'TX_PENDING') {
+            return res.status(202).json({
+                success: true,
+                message: `Transaction submitted but not yet confirmed. Click "Generate Certificate" again in a minute to finalise. (${chainError.message})`,
+                data: cert,
+            });
+        }
+        console.error(`[CertificateController] Blockchain transaction failed for ${cert.certificateNumber}:`, chainError.message);
+        await markFailed(cert, chainError.message);
+        const isBalanceError = /insufficient|gas tokens/i.test(chainError.message);
+        return res.status(isBalanceError ? 400 : 502).json({
+            success: false,
+            message: `Blockchain issuance failed: ${chainError.message}. The certificate was saved as FAILED and can be retried safely.`,
+        });
+    }
+
+    if (txResult.recovered && String(txResult.certificateHash).toLowerCase() !== cert.certificateHash.toLowerCase()) {
+        const msg = 'A certificate with this ID already exists on-chain with a different hash. Manual review required.';
+        await markFailed(cert, msg);
+        return res.status(409).json({ success: false, message: msg });
+    }
+
+    await markConfirmed(cert, txResult);
+    console.log(`[CertificateController] 🎉 Certificate ${cert.certificateNumber} confirmed on-chain. Tx: ${cert.transactionHash}`);
+    return res.status(201).json({
+        success: true,
+        message: 'Certificate generated and confirmed on Polygon Amoy blockchain successfully',
+        data: cert,
+    });
+};
+
+/**
+ * Continue issuance of a certificate record left in PENDING/FAILED by an earlier attempt.
+ */
+const resumeIssuance = async (cert, application, res) => {
+    console.log(`[CertificateController] Resuming certificate ${cert.certificateNumber} (status ${cert.blockchainStatus})`);
+
+    const state = await blockchainService.getOnChainState(cert.certificateNumber, cert.contractAddress);
+    if (!state.available) {
+        return res.status(503).json({
+            success: false,
+            message: 'Blockchain is currently unreachable, so the certificate state cannot be confirmed. Please retry shortly.',
+        });
+    }
+
+    // Case 1: the earlier transaction did land — only the DB update was missing
+    if (state.exists) {
+        if (String(state.data.certificateHash).toLowerCase() !== String(cert.certificateHash).toLowerCase()) {
+            const msg = 'On-chain hash differs from the stored certificate hash. Manual review required.';
+            await markFailed(cert, msg);
+            return res.status(409).json({ success: false, message: msg });
+        }
+        let blockNumber = null;
+        if (cert.transactionHash) {
+            try {
+                const receipt = await blockchainService.getProvider().getTransactionReceipt(cert.transactionHash);
+                blockNumber = receipt?.blockNumber || null;
+            } catch { /* block number is informational */ }
+        }
+        await markConfirmed(cert, {
+            contractAddress: cert.contractAddress,
+            blockNumber,
+            certificateVersion: state.data.version,
+        });
+        return res.status(200).json({
+            success: true,
+            message: 'Certificate recovered and confirmed from blockchain',
+            data: cert,
+        });
+    }
+
+    // Case 2: a transaction was broadcast earlier and may still be in the mempool
+    if (cert.transactionHash) {
+        const txState = await blockchainService.getTransactionState(cert.transactionHash);
+        if (txState === 'PENDING') {
+            return res.status(202).json({
+                success: true,
+                message: 'The issuance transaction is still pending on the network. Please retry in a minute.',
+                data: cert,
+            });
+        }
+        // REVERTED / NOT_FOUND (dropped) → safe to resend below
+    }
+
+    // Case 3: nothing on-chain — make sure the stored PDF is intact, then resend
+    const pdfPath = resolveUploadPath(cert.pdfUrl);
+    if (!pdfPath || !fs.existsSync(pdfPath) || sha256File(pdfPath) !== cert.certificateHash) {
+        console.log(`[CertificateController] Stored PDF for ${cert.certificateNumber} missing or changed — rebuilding before resend`);
+        const issuer = await Admin.findById(cert.issuedBy).select('name');
+        const { pdfResult, pdfHash } = await buildCertificatePdf({
+            application,
+            certificateNumber: cert.certificateNumber,
+            issuedByName: issuer?.name,
+            issuedDate: cert.issuedDate,
+        });
+        cert.pdfUrl = pdfResult.pdfUrl;
+        cert.qrCodeData = pdfResult.qrCodeData;
+        cert.certificateHash = pdfHash;
+        cert.verificationHash = pdfHash;
+    }
+
+    try {
+        await blockchainService.checkWalletBalance();
+    } catch (balanceError) {
+        return res.status(400).json({ success: false, message: balanceError.message });
+    }
+
+    cert.transactionHash = null;
+    cert.blockchainTxHash = null;
+    return submitAndConfirm(cert, res);
+};
+
 /**
  * @desc    Generate certificate for approved application and register on Polygon Amoy Blockchain
  * @route   POST /api/certificates/generate/:applicationId
  * @access  Private (Admin / Medical Authority)
+ *
+ * Flow (pending-record-first):
+ *   lock → validate → build PDF + hash → save Certificate{PENDING} → send tx
+ *   → persist tx hash → wait → mark CONFIRMED → unlock
+ * Any retry finds the PENDING/FAILED record and resumes instead of minting a new ID.
  */
 const generateCertificate = async (req, res, next) => {
     const applicationId = req.params.applicationId;
 
-    // Concurrency Lock Check: Prevent simultaneous duplicate requests for same application
-    if (activeGenerations.has(applicationId)) {
-        return res.status(429).json({
+    if (req.user.role !== 'ADMIN') {
+        return res.status(403).json({
             success: false,
-            message: 'Certificate generation is already in progress for this application. Please wait.',
+            message: 'Not authorized: Only Medical Authority / Admin can generate certificates',
         });
     }
 
-    activeGenerations.add(applicationId);
-
+    let lockAcquired = false;
     try {
-        // 1. Verify user authorization (Admin / Medical Authority)
-        if (req.user.role !== 'ADMIN') {
-            return res.status(403).json({
+        // DB-level lock: atomic, survives restarts, works across server instances
+        const locked = await acquireGenerationLock(applicationId);
+        if (!locked) {
+            const exists = await Application.exists({ _id: applicationId });
+            if (!exists) {
+                return res.status(404).json({ success: false, message: 'Application not found' });
+            }
+            return res.status(409).json({
                 success: false,
-                message: 'Not authorized: Only Medical Authority / Admin can generate certificates',
+                message: 'Certificate generation is already in progress for this application. Please wait.',
             });
         }
+        lockAcquired = true;
 
-        // 2. Retrieve application
         const application = await Application.findById(applicationId)
             .populate('applicant', 'name email dateOfBirth gender address')
-            .populate('assignedDoctor', 'name specialization institution');
+            .populate('assignedDoctor', 'name specialization hospital');
 
-        if (!application) {
-            return res.status(404).json({
-                success: false,
-                message: 'Application not found',
-            });
-        }
-
-        // 3. Verify application is APPROVED
         if (application.status !== 'APPROVED') {
             return res.status(400).json({
                 success: false,
@@ -70,11 +294,16 @@ const generateCertificate = async (req, res, next) => {
             });
         }
 
-        // 4. Check for existing certificate record (Idempotency & Failure Recovery)
-        let existingCert = await Certificate.findOne({ application: application._id });
+        const existingCert = await Certificate.findOne({ application: application._id }).sort({ createdAt: -1 });
 
         if (existingCert) {
-            // Case A: Certificate already fully confirmed on blockchain
+            if (existingCert.status === 'revoked' || existingCert.blockchainStatus === 'REVOKED') {
+                return res.status(400).json({
+                    success: false,
+                    message: 'The certificate for this application has been revoked. Re-issuance is not supported yet.',
+                    data: existingCert,
+                });
+            }
             if (existingCert.blockchainStatus === 'CONFIRMED') {
                 return res.status(400).json({
                     success: false,
@@ -82,120 +311,34 @@ const generateCertificate = async (req, res, next) => {
                     data: existingCert,
                 });
             }
-
-            // Case B: Certificate exists in DB but failed/pending on blockchain — Check on-chain recovery
-            console.log(`[CertificateController] Existing certificate ${existingCert.certificateNumber} found with status ${existingCert.blockchainStatus}. Checking on-chain status...`);
-            const existsOnChain = await blockchainService.checkCertificateExistsOnChain(existingCert.certificateNumber);
-
-            if (existsOnChain) {
-                console.log(`[CertificateController] Certificate ${existingCert.certificateNumber} verified on-chain! Updating MongoDB record...`);
-                const onChainData = await blockchainService.getCertificateFromChain(existingCert.certificateNumber);
-
-                existingCert.blockchainStatus = 'CONFIRMED';
-                existingCert.transactionHash = existingCert.transactionHash || existingCert.blockchainTxHash || 'EXISTING_ON_CHAIN';
-                existingCert.blockchainTxHash = existingCert.transactionHash;
-                existingCert.contractAddress = existingCert.contractAddress || process.env.CONTRACT_ADDRESS;
-                existingCert.blockchainNetwork = process.env.BLOCKCHAIN_NETWORK || 'polygon-amoy';
-                existingCert.certificateVersion = onChainData.version || 1;
-                existingCert.isVerified = true;
-                await existingCert.save();
-
-                return res.status(200).json({
-                    success: true,
-                    message: 'Certificate recovered and confirmed from blockchain',
-                    data: existingCert,
-                });
-            }
+            // PENDING / FAILED / legacy NONE → resume rather than mint a new certificate ID
+            return await resumeIssuance(existingCert, application, res);
         }
 
-        // 5. Pre-flight Blockchain Wallet Balance Check (fail fast before generating PDF or DB records)
+        // Fresh issuance — fail fast on gas before creating anything
         try {
             await blockchainService.checkWalletBalance();
         } catch (balanceError) {
             console.error('[CertificateController] Pre-flight wallet balance check failed:', balanceError.message);
-            return res.status(400).json({
-                success: false,
-                message: balanceError.message,
-            });
+            return res.status(400).json({ success: false, message: balanceError.message });
         }
 
-        // 6. Create / Reuse Certificate Number
-        const certificateNumber = existingCert
-            ? existingCert.certificateNumber
-            : `UDID-${Date.now()}-${Math.random().toString(36).substr(2, 6).toUpperCase()}`;
-
-        // 7. Prepare payload for PDF generation
-        const certificateData = {
+        const certificateNumber = `UDID-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+        const issuedDate = new Date();
+        const { pdfResult, pdfHash, certificateData } = await buildCertificatePdf({
+            application,
             certificateNumber,
-            applicantId: application.applicant._id || application.applicant,
-            applicantName: application.applicantName || application.applicant.name,
-            dateOfBirth: application.dateOfBirth || application.applicant.dateOfBirth,
-            gender: application.gender || application.applicant.gender,
-            address: application.address || application.applicant.address,
-            disabilityType: application.doctorEvaluation?.disabilityType || application.disabilityType,
-            disabilityPercentage: application.doctorEvaluation?.disabilityPercentage || 0,
-            doctorName: application.assignedDoctor?.name,
             issuedByName: req.user.name,
-            issuedDate: new Date(),
-            validUntil: null,
-        };
+            issuedDate,
+        });
 
-        // Temporary placeholder for PDF embedding before computation
-        certificateData.certificateHash = `PENDING-SHA256-${certificateNumber}`;
-
-        // 8. Generate PDF file
-        const pdfResult = await generateCertificatePDF(certificateData);
-
-        // 9. Compute SHA-256 hash of the final PDF file buffer
-        const pdfBuffer = fs.readFileSync(pdfResult.filePath);
-        const pdfSha256Hash = crypto.createHash('sha256').update(pdfBuffer).digest('hex');
-
-        console.log(`[CertificateController] Calculated PDF SHA-256 Hash for ${certificateNumber}: ${pdfSha256Hash}`);
-
-        // 10. Prepare Non-Sensitive Blockchain Parameters (Zero PII!)
         const doctorId = application.assignedDoctor
-            ? (application.assignedDoctor._id ? application.assignedDoctor._id.toString() : application.assignedDoctor.toString())
+            ? (application.assignedDoctor._id || application.assignedDoctor).toString()
             : 'DOC-UNKNOWN';
+        const hospitalId = req.user.institution || 'HOSP-SAKSHAM';
 
-        const hospitalId = application.hospitalId || application.assignedDoctor?.institution || req.user.institution || 'HOSP-SAKSHAM';
-
-        const chainParams = {
-            certificateId: certificateNumber,
-            certificateHash: pdfSha256Hash,
-            authorityId: req.user._id.toString(),
-            doctorId,
-            hospitalId,
-            disabilityCategory: certificateData.disabilityType,
-            disabilityPercentage: certificateData.disabilityPercentage,
-            version: 1,
-        };
-
-        // 11. Issue Certificate on Polygon Amoy Blockchain & wait for confirmation BEFORE persisting to MongoDB
-        let txResult;
+        let certificate;
         try {
-            txResult = await blockchainService.issueCertificateOnChain(chainParams);
-        } catch (chainError) {
-            console.error(`[CertificateController] Blockchain transaction failed for ${certificateNumber}:`, chainError.message);
-
-            // Rollback: remove generated PDF so no orphan file remains when on-chain issuance fails
-            try {
-                if (pdfResult?.filePath && fs.existsSync(pdfResult.filePath)) {
-                    fs.unlinkSync(pdfResult.filePath);
-                }
-            } catch (unlinkErr) {
-                console.warn(`[CertificateController] Failed to clean up PDF ${pdfResult?.filePath}:`, unlinkErr.message);
-            }
-
-            const isBalanceError = /insufficient|gas tokens/i.test(chainError.message);
-            return res.status(isBalanceError ? 400 : 500).json({
-                success: false,
-                message: `Certificate was not generated because blockchain issuance failed: ${chainError.message}`,
-            });
-        }
-
-        // 12. Persist confirmed certificate record to MongoDB ONLY AFTER blockchain confirmation
-        let certificate = existingCert;
-        if (!certificate) {
             certificate = await Certificate.create({
                 application: application._id,
                 user: application.applicant._id || application.applicant,
@@ -203,52 +346,36 @@ const generateCertificate = async (req, res, next) => {
                 disabilityType: certificateData.disabilityType,
                 disabilityPercentage: certificateData.disabilityPercentage,
                 issuedBy: req.user._id,
-                issuedDate: certificateData.issuedDate,
-                validUntil: certificateData.validUntil,
+                issuedDate,
+                validUntil: null,
                 qrCodeData: pdfResult.qrCodeData,
                 pdfUrl: pdfResult.pdfUrl,
-                certificateHash: pdfSha256Hash,
-                verificationHash: pdfSha256Hash,
+                certificateHash: pdfHash,
+                verificationHash: pdfHash,
                 status: 'active',
-                transactionHash: txResult.transactionHash,
-                blockchainTxHash: txResult.transactionHash,
-                contractAddress: txResult.contractAddress,
-                blockchainStatus: 'CONFIRMED',
-                blockchainNetwork: txResult.network || 'polygon-amoy',
-                blockchainBlockNumber: txResult.blockNumber || 0,
-                certificateVersion: txResult.certificateVersion || 1,
-                isVerified: true,
+                blockchainStatus: 'PENDING',
+                contractAddress: process.env.CONTRACT_ADDRESS,
+                blockchainNetwork: blockchainService.getNetworkLabel(),
+                certificateVersion: 1,
+                isVerified: false,
+                onChainMeta: {
+                    authorityId: req.user._id.toString(),
+                    doctorId,
+                    hospitalId,
+                },
             });
-        } else {
-            certificate.pdfUrl = pdfResult.pdfUrl;
-            certificate.qrCodeData = pdfResult.qrCodeData;
-            certificate.transactionHash = txResult.transactionHash;
-            certificate.blockchainTxHash = txResult.transactionHash;
-            certificate.contractAddress = txResult.contractAddress;
-            certificate.certificateHash = pdfSha256Hash;
-            certificate.verificationHash = pdfSha256Hash;
-            certificate.status = 'active';
-            certificate.blockchainStatus = 'CONFIRMED';
-            certificate.blockchainNetwork = txResult.network || 'polygon-amoy';
-            certificate.blockchainBlockNumber = txResult.blockNumber || 0;
-            certificate.certificateVersion = txResult.certificateVersion || 1;
-            certificate.isVerified = true;
-            await certificate.save();
+        } catch (dbError) {
+            // Nothing was sent on-chain yet — remove the orphan PDF
+            try { fs.unlinkSync(pdfResult.filePath); } catch { /* ignore */ }
+            throw dbError;
         }
 
-        console.log(`[CertificateController] 🎉 Certificate ${certificateNumber} successfully issued and confirmed on-chain! Tx: ${txResult.transactionHash}`);
-
-        // 13. Return success response ONLY AFTER blockchain confirmation
-        return res.status(201).json({
-            success: true,
-            message: 'Certificate generated and confirmed on Polygon Amoy blockchain successfully',
-            data: certificate,
-        });
+        return await submitAndConfirm(certificate, res);
     } catch (error) {
         console.error('[CertificateController] Error generating certificate:', error);
-        next(error);
+        return next(error);
     } finally {
-        activeGenerations.delete(applicationId);
+        if (lockAcquired) await releaseGenerationLock(applicationId);
     }
 };
 
@@ -268,10 +395,7 @@ const revokeCertificate = async (req, res, next) => {
 
         const certificate = await Certificate.findById(req.params.id);
         if (!certificate) {
-            return res.status(404).json({
-                success: false,
-                message: 'Certificate not found',
-            });
+            return res.status(404).json({ success: false, message: 'Certificate not found' });
         }
 
         if (certificate.status === 'revoked') {
@@ -282,15 +406,22 @@ const revokeCertificate = async (req, res, next) => {
             });
         }
 
+        if (certificate.blockchainStatus !== 'CONFIRMED') {
+            return res.status(400).json({
+                success: false,
+                message: `Only certificates confirmed on-chain can be revoked (current blockchain status: ${certificate.blockchainStatus}).`,
+            });
+        }
+
         console.log(`[CertificateController] Revoking certificate ${certificate.certificateNumber} on-chain...`);
 
-        // Revoke on-chain via BlockchainService
         let txResult;
         try {
-            txResult = await blockchainService.revokeCertificateOnChain(certificate.certificateNumber);
+            // Revoke on the contract the certificate was actually issued on
+            txResult = await blockchainService.revokeCertificateOnChain(certificate.certificateNumber, certificate.contractAddress);
         } catch (chainErr) {
             console.error(`[CertificateController] On-chain revocation failed for ${certificate.certificateNumber}:`, chainErr.message);
-            return res.status(500).json({
+            return res.status(502).json({
                 success: false,
                 message: `Blockchain revocation failed: ${chainErr.message}`,
             });
@@ -299,6 +430,8 @@ const revokeCertificate = async (req, res, next) => {
         // Update MongoDB status (preserve records, do NOT delete!)
         certificate.status = 'revoked';
         certificate.blockchainStatus = 'REVOKED';
+        certificate.revocationTxHash = txResult.transactionHash;
+        certificate.revokedAt = new Date();
         await certificate.save();
 
         console.log(`[CertificateController] 🎉 Certificate ${certificate.certificateNumber} successfully revoked! Tx: ${txResult.transactionHash}`);
@@ -315,13 +448,16 @@ const revokeCertificate = async (req, res, next) => {
 };
 
 /**
- * @desc    Get current user's certificates
+ * @desc    Get current user's certificates (only those actually issued on-chain)
  * @route   GET /api/certificates/my
  * @access  Private (PwD User)
  */
 const getMyCertificates = async (req, res, next) => {
     try {
-        const certificates = await Certificate.find({ user: req.user._id })
+        const certificates = await Certificate.find({
+            user: req.user._id,
+            blockchainStatus: { $in: ISSUED_STATES },
+        })
             .populate('application', 'disabilityType status')
             .populate('issuedBy', 'name institution designation')
             .sort({ createdAt: -1 });
@@ -339,30 +475,38 @@ const getMyCertificates = async (req, res, next) => {
 /**
  * @desc    Download certificate PDF
  * @route   GET /api/certificates/:id/download
- * @access  Private
+ * @access  Private — the certificate holder, the doctor who assessed it, or an admin
  */
 const downloadCertificate = async (req, res, next) => {
     try {
-        const certificate = await Certificate.findById(req.params.id);
+        const certificate = await Certificate.findById(req.params.id)
+            .populate('application', 'assignedDoctor');
 
         if (!certificate) {
-            return res.status(404).json({
-                success: false,
-                message: 'Certificate not found',
-            });
+            return res.status(404).json({ success: false, message: 'Certificate not found' });
         }
 
-        if (
-            req.user.role === 'PWD_USER' &&
-            certificate.user.toString() !== req.user._id.toString()
-        ) {
-            return res.status(403).json({
-                success: false,
-                message: 'Not authorized to download this certificate',
-            });
+        const userId = req.user._id.toString();
+        const isIssued = ISSUED_STATES.includes(certificate.blockchainStatus);
+        let allowed = false;
+
+        if (req.user.role === 'ADMIN') {
+            allowed = true;
+        } else if (req.user.role === 'PWD_USER') {
+            allowed = isIssued && certificate.user.toString() === userId;
+        } else if (req.user.role === 'DOCTOR') {
+            const assessingDoctor = certificate.application?.assignedDoctor;
+            allowed = isIssued && Boolean(assessingDoctor) && assessingDoctor.toString() === userId;
         }
 
-        const filePath = path.join(__dirname, '..', certificate.pdfUrl);
+        if (!allowed) {
+            return res.status(403).json({ success: false, message: 'Not authorized to download this certificate' });
+        }
+
+        const filePath = resolveUploadPath(certificate.pdfUrl);
+        if (!filePath || !fs.existsSync(filePath)) {
+            return res.status(404).json({ success: false, message: 'Certificate file not found on server' });
+        }
 
         res.download(filePath, `certificate-${certificate.certificateNumber}.pdf`);
     } catch (error) {
@@ -372,12 +516,14 @@ const downloadCertificate = async (req, res, next) => {
 
 /**
  * @desc    Public Certificate Verification Engine
- * @route   GET /api/certificates/verify/:certificateId
+ * @route   GET /api/certificates/verify/:certificateNumber
+ *          GET /api/certificates/verify/hash/:hash   (holder-side check: SHA-256 of the PDF in hand)
  * @access  Public (No Auth Required)
  */
-const verifyCertificate = async (req, res, next) => {
+const verifyCertificate = async (req, res) => {
     try {
-        const rawIdentifier = req.params.certificateId || req.params.certificateNumber || req.params.hash;
+        const byHash = Boolean(req.params.hash);
+        const rawIdentifier = req.params.hash || req.params.certificateId || req.params.certificateNumber;
 
         // 1. Sanitize & Validate Input Identifier
         if (!rawIdentifier || typeof rawIdentifier !== 'string' || rawIdentifier.trim().length === 0) {
@@ -389,54 +535,56 @@ const verifyCertificate = async (req, res, next) => {
         }
 
         const identifier = rawIdentifier.trim();
-
-        // 2. Fetch Certificate from MongoDB
-        const certificate = await Certificate.findOne({
-            $or: [
-                { certificateNumber: identifier },
-                { verificationHash: identifier },
-                { certificateHash: identifier },
-            ],
-        })
-            .populate('user', 'name')
-            .populate('issuedBy', 'name institution designation')
-            .populate('application', 'disabilityType assignedDoctor');
-
-        if (!certificate) {
+        if (byHash && !/^[0-9a-fA-F]{64}$/.test(identifier)) {
             return res.json({
                 success: false,
-                verificationStatus: 'NOT_FOUND',
-                message: 'Certificate not found in platform database.',
+                verificationStatus: 'INVALID',
+                message: 'Invalid SHA-256 hash provided.',
             });
         }
 
-        // Determine assessing doctor name cleanly
+        // 2. Fetch Certificate from MongoDB
+        const query = byHash
+            ? { $or: [{ certificateHash: identifier.toLowerCase() }, { verificationHash: identifier.toLowerCase() }] }
+            : { $or: [{ certificateNumber: identifier }, { verificationHash: identifier }, { certificateHash: identifier }] };
+
+        const certificate = await Certificate.findOne(query)
+            .populate('user', 'name')
+            .populate('issuedBy', 'name institution designation')
+            .populate('application', 'disabilityType assignedDoctor applicantName');
+
+        // Records still being issued (PENDING/FAILED) are not certificates yet
+        if (!certificate || !ISSUED_STATES.includes(certificate.blockchainStatus)) {
+            return res.json({
+                success: false,
+                verificationStatus: 'NOT_FOUND',
+                matchedBy: byHash ? 'DOCUMENT_HASH' : 'CERTIFICATE_ID',
+                message: byHash
+                    ? 'This PDF does not match any certificate issued on the platform. It may be forged or modified.'
+                    : 'Certificate not found in platform database.',
+            });
+        }
+
+        // Assessing doctor (doctors live in the Doctor collection)
         let doctorName = 'N/A';
-        if (certificate.application && certificate.application.assignedDoctor) {
-            const doctorObj = await User.findById(certificate.application.assignedDoctor).select('name');
+        if (certificate.application?.assignedDoctor) {
+            const doctorObj = await Doctor.findById(certificate.application.assignedDoctor).select('name');
             if (doctorObj) doctorName = doctorObj.name;
         }
 
-        // Determine issuing authority name
         const issuingAuthority = certificate.issuedBy?.institution || certificate.issuedBy?.name || 'Medical Authority';
 
-        // 3. Obtain stored certificate PDF and compute fresh SHA-256 hash from PDF bytes on disk
+        // 3. Compute fresh SHA-256 of the stored PDF (path-traversal safe)
         let freshPdfHash = null;
         let pdfReadError = false;
-
-        if (certificate.pdfUrl) {
+        const pdfPath = resolveUploadPath(certificate.pdfUrl);
+        if (!pdfPath) {
+            if (certificate.pdfUrl) console.error(`[VerifyCertificate] Path traversal blocked for ${certificate.pdfUrl}`);
+            pdfReadError = true;
+        } else {
             try {
-                // Path Traversal Security Check: Ensure safe file path resolution relative to uploads directory
-                const baseUploadsDir = path.resolve(__dirname, '..', 'uploads');
-                const relativePdfPath = certificate.pdfUrl.startsWith('/') ? certificate.pdfUrl.slice(1) : certificate.pdfUrl;
-                const pdfPath = path.resolve(__dirname, '..', relativePdfPath);
-
-                if (!pdfPath.startsWith(baseUploadsDir)) {
-                    console.error(`[VerifyCertificate] Path traversal blocked for path: ${pdfPath}`);
-                    pdfReadError = true;
-                } else if (fs.existsSync(pdfPath)) {
-                    const pdfBytes = fs.readFileSync(pdfPath);
-                    freshPdfHash = crypto.createHash('sha256').update(pdfBytes).digest('hex');
+                if (fs.existsSync(pdfPath)) {
+                    freshPdfHash = sha256File(pdfPath);
                 } else {
                     pdfReadError = true;
                 }
@@ -444,67 +592,63 @@ const verifyCertificate = async (req, res, next) => {
                 console.error(`[VerifyCertificate] Error reading PDF file for ${certificate.certificateNumber}:`, err.message);
                 pdfReadError = true;
             }
-        } else {
-            pdfReadError = true;
         }
 
-        // 4. Retrieve corresponding certificate metadata from blockchain via dedicated service
-        const chainResponse = await blockchainService.fetchCertificateVerificationFromChain(certificate.certificateNumber);
+        // 4. On-chain record, read from the contract this certificate was issued on
+        const chainResponse = await blockchainService.getOnChainState(certificate.certificateNumber, certificate.contractAddress);
 
-        // 5. Evaluate Verification Status according to exact specifications
+        // 5. Verdict
         let verificationStatus = 'INVALID';
         let statusReason = '';
 
         if (!chainResponse.available) {
-            // Case 1: RPC / Blockchain query failed or is unavailable
             verificationStatus = 'BLOCKCHAIN_UNAVAILABLE';
             statusReason = 'Blockchain node or RPC endpoint is temporarily unavailable.';
         } else if (!chainResponse.exists) {
-            // Case 2: Certificate record does not exist on blockchain
             verificationStatus = 'NOT_FOUND';
             statusReason = 'Certificate metadata not found on blockchain registry.';
         } else {
             const onChainCert = chainResponse.data;
-
-            // Normalize hashes for strict lower-case hex comparison
             const dbHash = String(certificate.certificateHash || certificate.verificationHash || '').trim().toLowerCase();
             const chainHash = String(onChainCert.certificateHash || '').trim().toLowerCase();
             const pdfHash = String(freshPdfHash || '').trim().toLowerCase();
 
             if (dbHash !== chainHash) {
-                // Case 3: MongoDB certificateHash and Blockchain certificateHash do not match
                 verificationStatus = 'HASH_MISMATCH';
                 statusReason = 'Database hash does not match the immutable on-chain certificate hash.';
             } else if (pdfReadError || !freshPdfHash || pdfHash !== chainHash) {
-                // Case 4: Fresh PDF hash does not match the on-chain hash
                 verificationStatus = 'TAMPERED';
                 statusReason = 'Certificate PDF content has been modified or corrupted.';
             } else if (onChainCert.status === 'Revoked' || certificate.status === 'revoked') {
-                // Case 5: Certificate status is Revoked
                 verificationStatus = 'REVOKED';
                 statusReason = 'Certificate has been officially revoked by the Medical Authority.';
-            } else if (dbHash === chainHash && pdfHash === chainHash && onChainCert.status === 'Active' && certificate.status === 'active') {
-                // Case 6: Fully Verified
+            } else if (onChainCert.status === 'Active' && certificate.status === 'active') {
                 verificationStatus = 'VERIFIED';
-                statusReason = 'Certificate is authentic, valid, and verified against Polygon Amoy blockchain.';
+                statusReason = byHash
+                    ? 'The uploaded PDF is an authentic, unmodified certificate verified against the Polygon Amoy blockchain.'
+                    : 'Certificate is authentic, valid, and verified against Polygon Amoy blockchain.';
             } else {
                 verificationStatus = 'INVALID';
                 statusReason = 'Inconsistent certificate state detected.';
             }
         }
 
-        // 6. Return ONLY Safe Verification Payload (ZERO PII!)
+        // 6. Safe payload — no raw PII. The holder name is masked (e.g. "P*****h S***a")
+        // so a verifier can match it against the person presenting the certificate.
+        const holderName = certificate.application?.applicantName || certificate.user?.name;
         return res.json({
             success: true,
             verificationStatus,
+            matchedBy: byHash ? 'DOCUMENT_HASH' : 'CERTIFICATE_ID',
             message: statusReason,
             certificateId: certificate.certificateNumber,
+            holderNameMasked: maskName(holderName),
             disabilityCategory: certificate.disabilityType,
             disabilityPercentage: certificate.disabilityPercentage,
             issueDate: certificate.issuedDate,
             issuingAuthority,
             assessingDoctor: doctorName,
-            blockchainStatus: certificate.blockchainStatus || 'CONFIRMED',
+            blockchainStatus: certificate.blockchainStatus,
             transactionHash: certificate.transactionHash || certificate.blockchainTxHash,
             contractAddress: certificate.contractAddress || process.env.CONTRACT_ADDRESS,
             blockchainNetwork: certificate.blockchainNetwork || 'polygon-amoy',
@@ -521,7 +665,7 @@ const verifyCertificate = async (req, res, next) => {
 };
 
 /**
- * @desc    Get all certificates (Admin)
+ * @desc    Get all certificates (Admin) — includes PENDING/FAILED records so they can be retried
  * @route   GET /api/certificates
  * @access  Private (Admin)
  */
@@ -549,4 +693,5 @@ module.exports = {
     downloadCertificate,
     verifyCertificate,
     getAllCertificates,
+    maskName,
 };

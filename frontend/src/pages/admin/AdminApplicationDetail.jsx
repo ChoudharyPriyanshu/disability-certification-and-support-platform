@@ -7,6 +7,7 @@ import { CheckCircle, XCircle, Stethoscope, Calendar, User, AlertCircle, Award, 
 import { motion } from 'framer-motion'
 import toast from 'react-hot-toast'
 import { getAssessmentState } from '../../utils/assessmentUtils'
+import { openProtectedFile, downloadProtectedFile, applicationDocumentPath, evaluationEvidencePath } from '../../utils/fileAccess'
 
 const BADGE_MAP = {
     SUBMITTED: 'badge-submitted', UNDER_REVIEW: 'badge-review',
@@ -67,6 +68,10 @@ const AdminApplicationDetail = () => {
     const [overrideDoctor, setOverrideDoctor] = useState('')
     const [overrideRemarks, setOverrideRemarks] = useState('')
 
+    // Administrative doctor reassignment inputs
+    const [reassignDoctorId, setReassignDoctorId] = useState('')
+    const [reassignReason, setReassignReason] = useState('')
+
     useEffect(() => {
         Promise.all([
             applicationService.getById(id),
@@ -116,8 +121,14 @@ const AdminApplicationDetail = () => {
             return
         }
 
-        const isoString = chosenDateTime.toISOString()
-        action(() => applicationService.schedule(id, { assessmentDate: isoString, assessmentTimeSlot: selectedSlot.label }), 'Assessment scheduled')
+        // Send absolute UTC instants for both ends of the 1-hour slot, so the
+        // server never has to interpret the slot label in its own timezone.
+        const slotEnd = new Date(chosenDateTime.getTime() + 60 * 60 * 1000)
+        action(() => applicationService.schedule(id, {
+            assessmentDate: chosenDateTime.toISOString(),
+            assessmentEndAt: slotEnd.toISOString(),
+            assessmentTimeSlot: selectedSlot.label,
+        }), 'Assessment scheduled')
     }
 
     const handleAddRemarks = () => {
@@ -134,6 +145,15 @@ const AdminApplicationDetail = () => {
     const handleAcceptDoctorRejection = () => {
         action(() => applicationService.acceptRejection(id, { remarks: remarks || 'Doctor rejection accepted by Medical Authority' }), 'Doctor rejection accepted')
     }
+    const handleReassignDoctor = () => {
+        if (!reassignDoctorId) { toast.error('Select the new doctor'); return }
+        if (!reassignReason.trim()) { toast.error('A reason is required to reassign'); return }
+        action(async () => {
+            await applicationService.reassignDoctor(id, { doctorId: reassignDoctorId, remarks: reassignReason.trim() })
+            setReassignDoctorId('')
+            setReassignReason('')
+        }, 'Doctor reassigned')
+    }
     const handleOverrideReassign = () => {
         if (!overrideDoctor) { toast.error('Select a secondary doctor'); return }
         if (!overrideRemarks.trim()) { toast.error('Mandatory remarks required for override'); return }
@@ -143,8 +163,13 @@ const AdminApplicationDetail = () => {
     const handleGenerateCert = async () => {
         setCertLoading(true)
         try {
-            await certificateService.generate(id)
-            toast.success('Certificate generated successfully')
+            const res = await certificateService.generate(id)
+            if (res.status === 202) {
+                // Transaction broadcast but not yet confirmed — the admin retries to finalise
+                toast(res.data?.message || 'Certificate transaction pending. Retry in a minute.', { icon: '⏳', duration: 6000 })
+            } else {
+                toast.success(res.data?.message || 'Certificate generated successfully')
+            }
         } catch (err) {
             toast.error(err.response?.data?.message || 'Certificate generation failed')
         } finally {
@@ -180,12 +205,20 @@ const AdminApplicationDetail = () => {
     const currentHour = new Date().getHours()
     const isTodaySelected = scheduleDate === todayStr
 
-    // Filter available doctors for override — exclude previously assigned doctor
-    const availableOverrideDoctors = doctors.filter((d) => {
+    // Only active doctors can receive cases
+    const activeDoctors = doctors.filter((d) => d.isActive !== false)
+
+    // Filter available doctors for override / reassignment — exclude current and previously rejecting doctors
+    const availableOverrideDoctors = activeDoctors.filter((d) => {
         const assignedId = app.assignedDoctor?._id || app.assignedDoctor
         const prevDocIds = (app.previousDoctors || []).map((pd) => pd.doctor?._id || pd.doctor)
         return d._id !== assignedId && !prevDocIds.includes(d._id)
     })
+
+    // Admin can swap the doctor while the case is still with the doctor (W-1)
+    const canReassignDoctor = ['DOCTOR_ASSIGNED', 'DOCUMENTS_REQUESTED', 'SECONDARY_REVIEW', 'ASSESSMENT_SCHEDULED'].includes(app.status)
+    const assignedDoctorRecord = doctors.find((d) => d._id === (app.assignedDoctor?._id || app.assignedDoctor))
+    const isAssignedDoctorInactive = Boolean(app.assignedDoctor) && (!assignedDoctorRecord || assignedDoctorRecord.isActive === false)
 
     return (
         <DashboardLayout pageTitle="Application Review" pageSubtitle={`Ref: ${app._id?.slice(-8).toUpperCase()}`}>
@@ -252,7 +285,7 @@ const AdminApplicationDetail = () => {
                                         <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                                             <span style={{ flex: 1, fontSize: '13px', fontWeight: 600, color: 'var(--color-slate-700)' }}>{doc.name}</span>
                                             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                                <a href={doc.url} target="_blank" rel="noreferrer" className="btn btn-ghost btn-sm" style={{ fontSize: '12px', padding: '4px 8px' }}>View</a>
+                                                <button type="button" onClick={() => openProtectedFile(applicationDocumentPath(app._id, doc._id))} className="btn btn-ghost btn-sm" style={{ fontSize: '12px', padding: '4px 8px' }}>View</button>
                                             </div>
                                         </div>
                                     </div>
@@ -333,12 +366,12 @@ const AdminApplicationDetail = () => {
                                                     )}
                                                 </div>
                                                 <div style={{ display: 'flex', gap: '6px', flexShrink: 0 }}>
-                                                    <a href={doc.url} target="_blank" rel="noreferrer" className="btn btn-ghost btn-sm" style={{ fontSize: '12px', padding: '4px 8px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                                                    <button type="button" onClick={() => openProtectedFile(evaluationEvidencePath(app._id, doc._id))} className="btn btn-ghost btn-sm" style={{ fontSize: '12px', padding: '4px 8px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
                                                         <Eye size={13} /> View
-                                                    </a>
-                                                    <a href={doc.url} download={doc.name} className="btn btn-ghost btn-sm" style={{ fontSize: '12px', padding: '4px 8px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                                                    </button>
+                                                    <button type="button" onClick={() => downloadProtectedFile(evaluationEvidencePath(app._id, doc._id), doc.name)} className="btn btn-ghost btn-sm" style={{ fontSize: '12px', padding: '4px 8px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
                                                         <Download size={13} /> Download
-                                                    </a>
+                                                    </button>
                                                 </div>
                                             </div>
                                         ))}
@@ -486,13 +519,46 @@ const AdminApplicationDetail = () => {
                             <select className="form-input form-select" style={{ marginBottom: '10px' }}
                                 value={selectedDoctor} onChange={(e) => setSelectedDoctor(e.target.value)}>
                                 <option value="">Select doctor...</option>
-                                {doctors.map((d) => (
+                                {activeDoctors.map((d) => (
                                     <option key={d._id} value={d._id}>Dr. {d.name} — {d.specialization}</option>
                                 ))}
                             </select>
                             <button className="btn btn-primary" style={{ width: '100%', justifyContent: 'center' }}
                                 onClick={handleAssignDoctor} disabled={actionLoading === 'Doctor assigned'}>
                                 {actionLoading === 'Doctor assigned' ? <span className="spinner spinner-sm" /> : <><Stethoscope size={14} /> Assign Doctor</>}
+                            </button>
+                        </div>
+                    )}
+
+                    {/* Reassign Doctor — administrative swap while the case is with the doctor */}
+                    {canReassignDoctor && (
+                        <div className="card" style={isAssignedDoctorInactive ? { borderColor: '#fca5a5', borderLeft: '4px solid #dc2626' } : undefined}>
+                            <h3 style={{ fontSize: '14px', marginBottom: '6px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                <RefreshCw size={15} /> Reassign Doctor
+                            </h3>
+                            {isAssignedDoctorInactive ? (
+                                <p style={{ fontSize: '12.5px', color: '#b91c1c', margin: '0 0 12px 0', lineHeight: 1.5 }}>
+                                    The assigned doctor is deactivated or no longer exists. Reassign this case so it can continue.
+                                </p>
+                            ) : (
+                                <p style={{ fontSize: '12.5px', color: 'var(--color-slate-500)', margin: '0 0 12px 0', lineHeight: 1.5 }}>
+                                    Use if the doctor is unavailable. The new doctor must re-approve the documents, and any scheduled assessment is cancelled.
+                                </p>
+                            )}
+                            <select className="form-select" style={{ marginBottom: '8px' }}
+                                value={reassignDoctorId} onChange={(e) => setReassignDoctorId(e.target.value)}>
+                                <option value="">— Select new doctor —</option>
+                                {availableOverrideDoctors.map((d) => (
+                                    <option key={d._id} value={d._id}>Dr. {d.name} — {d.specialization}</option>
+                                ))}
+                            </select>
+                            <textarea className="form-textarea" rows={2} style={{ marginBottom: '8px' }}
+                                placeholder="Reason for reassignment (required)"
+                                value={reassignReason} onChange={(e) => setReassignReason(e.target.value)} />
+                            <button className="btn btn-secondary" style={{ width: '100%', justifyContent: 'center' }}
+                                onClick={handleReassignDoctor}
+                                disabled={!!actionLoading || !reassignDoctorId || !reassignReason.trim()}>
+                                {actionLoading === 'Doctor reassigned' ? <span className="spinner spinner-sm" /> : 'Reassign Doctor'}
                             </button>
                         </div>
                     )}

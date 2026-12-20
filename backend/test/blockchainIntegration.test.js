@@ -11,13 +11,22 @@ async function runIntegrationTests() {
     try {
         // 1. Verify Provider & Contract Initialization
         console.log('\n[Test 1] Testing Contract Connection to Polygon Amoy...');
-        const { contract, wallet, contractAddress, rpcUrl } = blockchainService.getContractInstance();
+        const { contract, wallet, contractAddress, rpcUrl } = await blockchainService.getContractInstance();
         console.log(` ✅ Connected to RPC Endpoint: ${rpcUrl}`);
         console.log(` ✅ Contract Address: ${contractAddress}`);
         console.log(` ✅ Server Wallet Address: ${wallet.address}`);
 
-        const ownerAddress = await contract.owner();
-        console.log(` ✅ Contract Owner Address: ${ownerAddress}`);
+        // Role-based registry (current source) vs. legacy Ownable deployment
+        try {
+            const issuerRole = await contract.ISSUER_ROLE();
+            const isIssuer = await contract.hasRole(issuerRole, wallet.address);
+            console.log(` ✅ Server wallet holds ISSUER_ROLE: ${isIssuer}`);
+            if (!isIssuer) throw new Error('Server wallet does not hold ISSUER_ROLE on this contract');
+        } catch (roleErr) {
+            if (/ISSUER_ROLE/.test(roleErr.message)) throw roleErr;
+            const legacyOwner = await new (require('ethers').Contract)(contractAddress, ['function owner() view returns (address)'], wallet.provider).owner();
+            console.log(` ℹ️ Legacy Ownable contract — owner: ${legacyOwner}`);
+        }
 
         const totalCertificates = await contract.totalCertificates();
         console.log(` ✅ Total On-Chain Certificates: ${totalCertificates.toString()}`);

@@ -2,6 +2,7 @@ const crypto = require('crypto');
 const User = require('../models/User');
 const Admin = require('../models/Admin');
 const Doctor = require('../models/Doctor');
+const Application = require('../models/Application');
 const generateToken = require('../utils/generateToken');
 const { encrypt } = require('../utils/encryption');
 const { sanitize } = require('../middleware/validateRegistration');
@@ -374,27 +375,87 @@ const updateProfile = async (req, res, next) => {
  * @route   GET /api/auth/doctors
  * @access  Private (Admin)
  */
+// Statuses in which a case still needs action from its assigned doctor
+const DOCTOR_PENDING_STATUSES = ['DOCTOR_ASSIGNED', 'DOCUMENTS_REQUESTED', 'SECONDARY_REVIEW', 'ASSESSMENT_SCHEDULED'];
+
 const getDoctors = async (req, res, next) => {
     try {
-        const doctors = await Doctor.find().select('-password').sort({ createdAt: -1 });
-        res.json({ success: true, data: doctors });
+        const doctors = await Doctor.find().select('-password').sort({ createdAt: -1 }).lean();
+
+        // Number of open cases per doctor, so admins can see who still has work pending
+        const counts = await Application.aggregate([
+            { $match: { assignedDoctor: { $in: doctors.map((d) => d._id) }, status: { $in: DOCTOR_PENDING_STATUSES } } },
+            { $group: { _id: '$assignedDoctor', count: { $sum: 1 } } },
+        ]);
+        const countMap = new Map(counts.map((c) => [c._id.toString(), c.count]));
+
+        res.json({
+            success: true,
+            data: doctors.map((d) => ({ ...d, activeCaseCount: countMap.get(d._id.toString()) || 0 })),
+        });
     } catch (error) {
         next(error);
     }
 };
 
 /**
- * @desc    Delete a doctor (admin only)
- * @route   DELETE /api/auth/doctors/:id
+ * @desc    Deactivate a doctor (soft delete). The record is kept so history,
+ *          certificates and audit trails still resolve the doctor's name.
+ *          Refused while the doctor has open cases — reassign them first.
+ * @route   PUT /api/auth/doctors/:id/deactivate   (DELETE /api/auth/doctors/:id is an alias)
  * @access  Private (Admin)
  */
-const deleteDoctor = async (req, res, next) => {
+const deactivateDoctor = async (req, res, next) => {
     try {
-        const doctor = await Doctor.findByIdAndDelete(req.params.id);
+        const doctor = await Doctor.findById(req.params.id);
         if (!doctor) {
             return res.status(404).json({ success: false, message: 'Doctor not found' });
         }
-        res.json({ success: true, message: 'Doctor removed successfully' });
+        if (doctor.isActive === false) {
+            return res.status(400).json({ success: false, message: `Dr. ${doctor.name} is already deactivated` });
+        }
+
+        const openCases = await Application.find({
+            assignedDoctor: doctor._id,
+            status: { $in: DOCTOR_PENDING_STATUSES },
+        }).select('_id status');
+
+        if (openCases.length > 0) {
+            return res.status(409).json({
+                success: false,
+                message: `Dr. ${doctor.name} has ${openCases.length} open case(s). Reassign them to another doctor before deactivating.`,
+                openCases: openCases.map((a) => ({
+                    id: a._id,
+                    ref: a._id.toString().slice(-8).toUpperCase(),
+                    status: a.status,
+                })),
+            });
+        }
+
+        doctor.isActive = false;
+        await doctor.save();
+        console.log(`[Auth] Doctor ${doctor.email} deactivated by admin ${req.user.email}`);
+        res.json({ success: true, message: `Dr. ${doctor.name} deactivated. They can no longer sign in or receive cases.` });
+    } catch (error) {
+        next(error);
+    }
+};
+
+/**
+ * @desc    Reactivate a previously deactivated doctor
+ * @route   PUT /api/auth/doctors/:id/activate
+ * @access  Private (Admin)
+ */
+const activateDoctor = async (req, res, next) => {
+    try {
+        const doctor = await Doctor.findById(req.params.id);
+        if (!doctor) {
+            return res.status(404).json({ success: false, message: 'Doctor not found' });
+        }
+        doctor.isActive = true;
+        await doctor.save();
+        console.log(`[Auth] Doctor ${doctor.email} reactivated by admin ${req.user.email}`);
+        res.json({ success: true, message: `Dr. ${doctor.name} reactivated` });
     } catch (error) {
         next(error);
     }
@@ -492,6 +553,7 @@ module.exports = {
     getProfile,
     updateProfile,
     getDoctors,
-    deleteDoctor,
+    deactivateDoctor,
+    activateDoctor,
     changePassword,
 };

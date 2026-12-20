@@ -2,7 +2,7 @@ const { ethers } = require('ethers');
 const path = require('path');
 const fs = require('fs');
 
-// Load contract ABI
+// ───────────────────────────── ABI ─────────────────────────────
 let contractAbi;
 try {
     const abiPath = path.join(__dirname, '..', 'config', 'SakshamCertificateRegistry.json');
@@ -12,14 +12,8 @@ try {
     } else {
         // Fallback to blockchain folder artifact
         const fallbackPath = path.join(
-            __dirname,
-            '..',
-            '..',
-            'blockchain',
-            'artifacts',
-            'contracts',
-            'SakshamCertificateRegistry.sol',
-            'SakshamCertificateRegistry.json'
+            __dirname, '..', '..', 'blockchain', 'artifacts', 'contracts',
+            'SakshamCertificateRegistry.sol', 'SakshamCertificateRegistry.json'
         );
         const artifact = JSON.parse(fs.readFileSync(fallbackPath, 'utf8'));
         contractAbi = artifact.abi || artifact;
@@ -28,43 +22,155 @@ try {
     console.error('❌ Failed to load SakshamCertificateRegistry ABI:', error.message);
 }
 
-/**
- * Get Provider, Signer Wallet, and Contract Instance
- */
-const getContractInstance = () => {
-    const rpcUrl = process.env.RPC_URL || process.env.POLYGON_AMOY_RPC_URL || 'https://polygon-amoy.drpc.org';
-    const privateKey = process.env.PRIVATE_KEY;
-    const contractAddress = process.env.CONTRACT_ADDRESS;
+// ───────────────────────── Configuration ─────────────────────────
+const getRpcUrl = () => process.env.RPC_URL || process.env.POLYGON_AMOY_RPC_URL || 'https://polygon-amoy.drpc.org';
+const getNetworkLabel = () => process.env.BLOCKCHAIN_NETWORK || 'polygon-amoy';
+const TX_CONFIRMATION_TIMEOUT_MS = Number(process.env.TX_CONFIRMATION_TIMEOUT_MS) || 180000;
 
-    if (!rpcUrl) {
-        throw new Error('RPC_URL environment variable is missing.');
-    }
-    if (!privateKey || !privateKey.startsWith('0x') || privateKey.length !== 66) {
-        throw new Error('PRIVATE_KEY environment variable is missing or invalid.');
-    }
+const getDefaultContractAddress = () => {
+    const contractAddress = process.env.CONTRACT_ADDRESS;
     if (!contractAddress || !ethers.isAddress(contractAddress)) {
         throw new Error(`CONTRACT_ADDRESS environment variable is missing or invalid address: ${contractAddress}`);
     }
+    return contractAddress;
+};
 
-    const provider = new ethers.JsonRpcProvider(rpcUrl);
-    const wallet = new ethers.Wallet(privateKey, provider);
-    const contract = new ethers.Contract(contractAddress, contractAbi, wallet);
-
-    return { provider, wallet, contract, contractAddress, rpcUrl };
+let providerSingleton = null;
+const getProvider = () => {
+    if (!providerSingleton) {
+        providerSingleton = new ethers.JsonRpcProvider(getRpcUrl());
+    }
+    return providerSingleton;
 };
 
 /**
- * Validate RPC connectivity, Chain ID (80002 for Polygon Amoy), and contract deployment at startup
+ * Read-only contract instance. Needs NO private key — verification keeps working
+ * even if the issuer key is unavailable. `address` lets callers read the contract
+ * a given certificate was actually issued on (certificates store contractAddress).
+ */
+const getReadContract = (address) => {
+    const target = address && ethers.isAddress(address) ? address : getDefaultContractAddress();
+    return new ethers.Contract(target, contractAbi, getProvider());
+};
+
+// ───────────────────── Issuer signer (key management) ─────────────────────
+/**
+ * The issuer key is loaded ONCE, from the most secure source configured:
+ *   1. ISSUER_KEYSTORE_PATH  — encrypted JSON keystore (geth/ethers format), with the
+ *      password from ISSUER_KEYSTORE_PASSWORD_FILE (preferred) or ISSUER_KEYSTORE_PASSWORD
+ *   2. PRIVATE_KEY_FILE      — file containing the hex key (e.g. Docker/Kubernetes secret mount)
+ *   3. PRIVATE_KEY           — plain env var (development fallback; warned against in production)
+ * The signer is wrapped in a NonceManager so sequential transactions get correct nonces.
+ */
+let signerPromise = null;
+
+const readSecretFile = (filePath, label) => {
+    if (!fs.existsSync(filePath)) {
+        throw new Error(`${label} file not found at ${filePath}`);
+    }
+    return fs.readFileSync(filePath, 'utf8').trim();
+};
+
+const loadIssuerWallet = async () => {
+    const provider = getProvider();
+
+    if (process.env.ISSUER_KEYSTORE_PATH) {
+        const json = readSecretFile(process.env.ISSUER_KEYSTORE_PATH, 'ISSUER_KEYSTORE_PATH');
+        const password = process.env.ISSUER_KEYSTORE_PASSWORD_FILE
+            ? readSecretFile(process.env.ISSUER_KEYSTORE_PASSWORD_FILE, 'ISSUER_KEYSTORE_PASSWORD_FILE')
+            : process.env.ISSUER_KEYSTORE_PASSWORD;
+        if (!password) {
+            throw new Error('ISSUER_KEYSTORE_PATH is set but no keystore password was provided (ISSUER_KEYSTORE_PASSWORD_FILE or ISSUER_KEYSTORE_PASSWORD).');
+        }
+        const wallet = await ethers.Wallet.fromEncryptedJson(json, password);
+        return { wallet: wallet.connect(provider), keySource: 'encrypted keystore' };
+    }
+
+    let privateKey;
+    let keySource;
+    if (process.env.PRIVATE_KEY_FILE) {
+        privateKey = readSecretFile(process.env.PRIVATE_KEY_FILE, 'PRIVATE_KEY_FILE');
+        keySource = 'secret file';
+    } else {
+        privateKey = process.env.PRIVATE_KEY;
+        keySource = 'PRIVATE_KEY env var';
+        if (process.env.NODE_ENV === 'production') {
+            console.warn('⚠️ [BlockchainService] Issuer key loaded from a plain PRIVATE_KEY env var in production. Use ISSUER_KEYSTORE_PATH or PRIVATE_KEY_FILE instead.');
+        }
+    }
+
+    if (!privateKey || !privateKey.startsWith('0x') || privateKey.length !== 66) {
+        throw new Error('Issuer private key is missing or invalid (expected 0x-prefixed 64 hex chars). Configure ISSUER_KEYSTORE_PATH, PRIVATE_KEY_FILE or PRIVATE_KEY.');
+    }
+    return { wallet: new ethers.Wallet(privateKey, provider), keySource };
+};
+
+const getIssuerSigner = async () => {
+    if (!signerPromise) {
+        signerPromise = loadIssuerWallet()
+            .then(({ wallet, keySource }) => ({
+                wallet,
+                keySource,
+                signer: new ethers.NonceManager(wallet),
+            }))
+            .catch((err) => {
+                signerPromise = null; // allow a retry after configuration is fixed
+                throw err;
+            });
+    }
+    return signerPromise;
+};
+
+const getWriteContract = async (address) => {
+    const { signer } = await getIssuerSigner();
+    const target = address && ethers.isAddress(address) ? address : getDefaultContractAddress();
+    return new ethers.Contract(target, contractAbi, signer);
+};
+
+/**
+ * Backwards-compatible helper (used by integration tests). Now async.
+ */
+const getContractInstance = async () => {
+    const { wallet, signer } = await getIssuerSigner();
+    const contractAddress = getDefaultContractAddress();
+    const contract = new ethers.Contract(contractAddress, contractAbi, signer);
+    return { provider: getProvider(), wallet, contract, contractAddress, rpcUrl: getRpcUrl() };
+};
+
+// ───────────────────── Serialised write queue (nonce safety) ─────────────────────
+/**
+ * All state-changing transactions from the single issuer wallet go through this
+ * queue, so two concurrent requests never race for the same nonce. Only the
+ * "build + sign + broadcast" step is serialised; waiting for confirmation is not.
+ * NOTE: this protects one backend process. Running several backend instances that
+ * share one issuer wallet needs an external queue (e.g. BullMQ/Redis) instead.
+ */
+let writeQueue = Promise.resolve();
+const withWriteLock = (fn) => {
+    const run = writeQueue.then(fn, fn);
+    writeQueue = run.catch(() => {});
+    return run;
+};
+
+const isInsufficientFunds = (err) => {
+    const msg = err?.shortMessage || err?.message || '';
+    return err?.code === 'INSUFFICIENT_FUNDS' || /insufficient funds/i.test(msg);
+};
+
+// ───────────────────────────── Validation ─────────────────────────────
+/**
+ * Validate RPC connectivity, Chain ID (80002 for Polygon Amoy), contract deployment
+ * and issuer key at startup. Never throws — returns { valid, ... }.
  */
 const validateBlockchainConfig = async () => {
     try {
-        const { provider, wallet, contractAddress } = getContractInstance();
+        const provider = getProvider();
+        const contractAddress = getDefaultContractAddress();
         console.log('[BlockchainService] 🔍 Validating Polygon Amoy network & contract configuration...');
 
         const network = await provider.getNetwork();
         const chainId = Number(network.chainId);
         console.log(`[BlockchainService] Connected Network Chain ID: ${chainId} (${network.name})`);
-
         if (chainId !== 80002) {
             console.warn(`[BlockchainService] ⚠️ Warning: Connected Chain ID (${chainId}) is not Polygon Amoy (80002).`);
         }
@@ -74,8 +180,9 @@ const validateBlockchainConfig = async () => {
             throw new Error(`No smart contract bytecode deployed at CONTRACT_ADDRESS ${contractAddress}`);
         }
 
+        const { wallet, keySource } = await getIssuerSigner();
         const balance = await provider.getBalance(wallet.address);
-        console.log(`[BlockchainService] Wallet Address: ${wallet.address} | Balance: ${ethers.formatEther(balance)} MATIC`);
+        console.log(`[BlockchainService] Issuer Wallet: ${wallet.address} (key from ${keySource}) | Balance: ${ethers.formatEther(balance)} POL`);
         console.log(`[BlockchainService] ✅ Smart Contract verified at: ${contractAddress}`);
         return { valid: true, chainId, contractAddress, walletAddress: wallet.address };
     } catch (error) {
@@ -84,154 +191,131 @@ const validateBlockchainConfig = async () => {
     }
 };
 
-/**
- * Check if certificate exists on-chain
- * @param {string} certificateId Unique certificate identifier
- * @returns {Promise<boolean>}
- */
-const checkCertificateExistsOnChain = async (certificateId) => {
-    try {
-        const { contract } = getContractInstance();
-        const exists = await contract.certificateExists(certificateId);
-        return Boolean(exists);
-    } catch (error) {
-        console.warn(`[BlockchainService] Error checking existence for ${certificateId}:`, error.message);
-        return false;
-    }
-};
+// ───────────────────────────── Reads ─────────────────────────────
+const mapOnChainCertificate = (cert) => ({
+    certificateId: cert.certificateId,
+    certificateHash: cert.certificateHash,
+    authorityId: cert.authorityId,
+    doctorId: cert.doctorId,
+    hospitalId: cert.hospitalId,
+    disabilityCategory: cert.disabilityCategory,
+    disabilityPercentage: Number(cert.disabilityPercentage),
+    issueTimestamp: Number(cert.issueTimestamp),
+    version: Number(cert.version),
+    status: Number(cert.status) === 0 ? 'Active' : 'Revoked',
+});
 
 /**
- * Check if certificate is valid and active on-chain
- * @param {string} certificateId Unique certificate identifier
- * @returns {Promise<boolean>}
+ * Fetch a certificate's on-chain state, distinguishing "RPC unavailable" from
+ * "does not exist". Never throws.
+ * @returns {Promise<{available: boolean, exists: boolean, data: Object|null, error?: string}>}
  */
-const isCertificateValidOnChain = async (certificateId) => {
+const getOnChainState = async (certificateId, contractAddress) => {
     try {
-        const { contract } = getContractInstance();
-        const isValid = await contract.isCertificateValid(certificateId);
-        return Boolean(isValid);
-    } catch (error) {
-        console.warn(`[BlockchainService] Error checking validity for ${certificateId}:`, error.message);
-        return false;
-    }
-};
-
-/**
- * Retrieve stored certificate metadata from chain
- * @param {string} certificateId Unique certificate identifier
- * @returns {Promise<Object>}
- */
-const getCertificateFromChain = async (certificateId) => {
-    try {
-        const { contract } = getContractInstance();
-        const cert = await contract.getCertificate(certificateId);
-        return {
-            certificateId: cert.certificateId,
-            certificateHash: cert.certificateHash,
-            authorityId: cert.authorityId,
-            doctorId: cert.doctorId,
-            hospitalId: cert.hospitalId,
-            disabilityCategory: cert.disabilityCategory,
-            disabilityPercentage: Number(cert.disabilityPercentage),
-            issueTimestamp: Number(cert.issueTimestamp),
-            version: Number(cert.version),
-            status: Number(cert.status) === 0 ? 'Active' : 'Revoked',
-        };
-    } catch (error) {
-        console.error(`[BlockchainService] Failed to fetch certificate ${certificateId} from chain:`, error.message);
-        throw error;
-    }
-};
-
-/**
- * Safely fetch certificate verification details from blockchain
- * Distinguishes RPC/Network failures from contract revert/CertificateNotFound
- * @param {string} certificateId Unique certificate identifier
- * @returns {Promise<Object>} Verification state object { available, exists, data, error }
- */
-const fetchCertificateVerificationFromChain = async (certificateId) => {
-    try {
-        const { contract } = getContractInstance();
+        const contract = getReadContract(contractAddress);
         const exists = await contract.certificateExists(certificateId);
         if (!exists) {
-            return {
-                available: true,
-                exists: false,
-                data: null,
-            };
+            return { available: true, exists: false, data: null };
         }
-
         const cert = await contract.getCertificate(certificateId);
-        return {
-            available: true,
-            exists: true,
-            data: {
-                certificateId: cert.certificateId,
-                certificateHash: cert.certificateHash,
-                authorityId: cert.authorityId,
-                doctorId: cert.doctorId,
-                hospitalId: cert.hospitalId,
-                disabilityCategory: cert.disabilityCategory,
-                disabilityPercentage: Number(cert.disabilityPercentage),
-                issueTimestamp: Number(cert.issueTimestamp),
-                version: Number(cert.version),
-                status: Number(cert.status) === 0 ? 'Active' : 'Revoked',
-            },
-        };
+        return { available: true, exists: true, data: mapOnChainCertificate(cert) };
     } catch (error) {
         console.warn(`[BlockchainService] Blockchain query failed for ${certificateId}:`, error.message);
-        return {
-            available: false,
-            exists: false,
-            error: error.message,
-            data: null,
-        };
+        return { available: false, exists: false, data: null, error: error.message };
     }
 };
 
+// Kept for backwards compatibility with existing callers/tests.
+const fetchCertificateVerificationFromChain = getOnChainState;
+
 /**
- * Check if the issuer wallet has sufficient native gas tokens (POL/MATIC) before submitting a transaction.
- * @returns {Promise<{sufficient: boolean, balanceEth: string, walletAddress: string}>}
+ * @returns {Promise<boolean>} true/false; THROWS if the chain cannot be queried,
+ * so an outage is never mistaken for "not on chain".
+ */
+const checkCertificateExistsOnChain = async (certificateId, contractAddress) => {
+    const state = await getOnChainState(certificateId, contractAddress);
+    if (!state.available) {
+        throw new Error(`Blockchain unavailable while checking ${certificateId}: ${state.error}`);
+    }
+    return state.exists;
+};
+
+const isCertificateValidOnChain = async (certificateId, contractAddress) => {
+    const contract = getReadContract(contractAddress);
+    return Boolean(await contract.isCertificateValid(certificateId));
+};
+
+const getCertificateFromChain = async (certificateId, contractAddress) => {
+    const contract = getReadContract(contractAddress);
+    return mapOnChainCertificate(await contract.getCertificate(certificateId));
+};
+
+/**
+ * Look up a previously broadcast transaction.
+ * @returns {Promise<'CONFIRMED'|'REVERTED'|'PENDING'|'NOT_FOUND'>}
+ */
+const getTransactionState = async (txHash) => {
+    if (!txHash || !/^0x[0-9a-fA-F]{64}$/.test(txHash)) return 'NOT_FOUND';
+    const provider = getProvider();
+    const receipt = await provider.getTransactionReceipt(txHash);
+    if (receipt) return receipt.status === 1 ? 'CONFIRMED' : 'REVERTED';
+    const tx = await provider.getTransaction(txHash);
+    return tx ? 'PENDING' : 'NOT_FOUND';
+};
+
+// ───────────────────────────── Writes ─────────────────────────────
+/**
+ * Check the issuer wallet has enough native gas tokens before submitting.
  */
 const checkWalletBalance = async () => {
-    const { provider, wallet } = getContractInstance();
+    const provider = getProvider();
+    const { wallet } = await getIssuerSigner();
     const balance = await provider.getBalance(wallet.address);
     const feeData = await provider.getFeeData();
     const gasPrice = feeData.maxFeePerGas || feeData.gasPrice || ethers.parseUnits('30', 'gwei');
-    // Estimate ~250,000 gas as a safe minimum buffer for issueCertificate
+    // ~250,000 gas is a safe minimum buffer for issueCertificate
     const estimatedMinCost = gasPrice * 250000n;
     const balanceEth = ethers.formatEther(balance);
 
     if (balance === 0n || balance < estimatedMinCost) {
-        const minEth = ethers.formatEther(estimatedMinCost);
         throw new Error(
             `Insufficient blockchain gas tokens in issuer wallet (${wallet.address}). ` +
-            `Current balance: ${balanceEth} POL, minimum required: ~${minEth} POL. ` +
-            `Please fund the wallet and try again.`
+            `Current balance: ${balanceEth} POL, minimum required: ~${ethers.formatEther(estimatedMinCost)} POL. ` +
+            'Please fund the wallet and try again.'
         );
     }
-
     return { sufficient: true, balanceEth, walletAddress: wallet.address };
 };
 
+const waitForReceipt = async (txHash) => {
+    const receipt = await getProvider().waitForTransaction(txHash, 1, TX_CONFIRMATION_TIMEOUT_MS);
+    if (!receipt) {
+        const err = new Error(`Transaction ${txHash} not confirmed within ${TX_CONFIRMATION_TIMEOUT_MS / 1000}s. It may still confirm; retry later.`);
+        err.code = 'TX_PENDING';
+        throw err;
+    }
+    if (receipt.status !== 1) {
+        const err = new Error(`Transaction ${txHash} reverted on-chain.`);
+        err.code = 'TX_REVERTED';
+        throw err;
+    }
+    return receipt;
+};
+
 /**
- * Issue certificate on Polygon Amoy blockchain
- * @param {Object} certData Non-sensitive certificate parameters
- * @returns {Promise<Object>} Transaction details & confirmation metrics
+ * Issue certificate on-chain.
+ * @param {Object} certData  Non-sensitive certificate parameters
+ * @param {Object} [hooks]
+ * @param {(txHash: string) => Promise<void>} [hooks.onSubmitted]  Called right after the
+ *        transaction is broadcast — lets the caller persist the tx hash BEFORE waiting,
+ *        so a crash or DB failure afterwards can be recovered.
  */
-const issueCertificateOnChain = async (certData) => {
+const issueCertificateOnChain = async (certData, hooks = {}) => {
     const {
-        certificateId,
-        certificateHash,
-        authorityId,
-        doctorId,
-        hospitalId,
-        disabilityCategory,
-        disabilityPercentage,
-        version = 1,
+        certificateId, certificateHash, authorityId, doctorId, hospitalId,
+        disabilityCategory, disabilityPercentage, version = 1,
     } = certData;
 
-    // Sanitize non-sensitive parameters
     const sanitizedId = String(certificateId || '').trim();
     const sanitizedHash = String(certificateHash || '').trim();
     const sanitizedAuthId = String(authorityId || 'AUTH-UNKNOWN').trim();
@@ -245,66 +329,50 @@ const issueCertificateOnChain = async (certData) => {
         throw new Error('Invalid certificate parameters: certificateId and certificateHash are required.');
     }
 
+    const contractAddress = getDefaultContractAddress();
     console.log(`[BlockchainService] Initiating on-chain issuance for Certificate ID: ${sanitizedId}`);
 
-    // Idempotency & Failure Recovery Check: Check if already issued on-chain
-    const alreadyExists = await checkCertificateExistsOnChain(sanitizedId);
-    if (alreadyExists) {
+    // Idempotency: throws if the chain is unreachable (never treats an outage as "absent")
+    if (await checkCertificateExistsOnChain(sanitizedId, contractAddress)) {
         console.log(`[BlockchainService] Certificate ${sanitizedId} already exists on-chain. Recovering record...`);
-        const onChainData = await getCertificateFromChain(sanitizedId);
-        const { contractAddress } = getContractInstance();
-
+        const onChainData = await getCertificateFromChain(sanitizedId, contractAddress);
         return {
             success: true,
             recovered: true,
-            transactionHash: 'EXISTING_ON_CHAIN',
+            transactionHash: null,
             contractAddress,
-            blockNumber: 0,
-            network: process.env.BLOCKCHAIN_NETWORK || 'polygon-amoy',
+            blockNumber: null,
+            network: getNetworkLabel(),
             certificateHash: onChainData.certificateHash,
             certificateVersion: onChainData.version,
         };
     }
 
-    const { provider, contract, wallet, contractAddress } = getContractInstance();
-    console.log(`[BlockchainService] Sender address: ${wallet.address} -> Target Contract: ${contractAddress}`);
+    const { signer, wallet } = await getIssuerSigner();
+    const contract = await getWriteContract(contractAddress);
 
-    // Verify wallet has sufficient gas tokens before submitting
-    const balance = await provider.getBalance(wallet.address);
-    if (balance === 0n) {
-        throw new Error(
-            `Insufficient blockchain gas tokens in issuer wallet (${wallet.address}). Current balance: 0 POL. Please fund the wallet and try again.`
-        );
-    }
-
-    // Submit transaction
-    let tx;
-    try {
-        tx = await contract.issueCertificate(
-            sanitizedId,
-            sanitizedHash,
-            sanitizedAuthId,
-            sanitizedDocId,
-            sanitizedHospId,
-            sanitizedCategory,
-            sanitizedPercentage,
-            sanitizedVersion
-        );
-    } catch (txError) {
-        const msg = txError?.shortMessage || txError?.message || '';
-        if (txError?.code === 'INSUFFICIENT_FUNDS' || /insufficient funds/i.test(msg)) {
-            throw new Error(
-                `Insufficient blockchain gas tokens in issuer wallet (${wallet.address}) to pay for transaction gas. Please fund the wallet and try again.`
+    // Serialise nonce allocation + broadcast across concurrent requests
+    const tx = await withWriteLock(async () => {
+        try {
+            return await contract.issueCertificate(
+                sanitizedId, sanitizedHash, sanitizedAuthId, sanitizedDocId, sanitizedHospId,
+                sanitizedCategory, sanitizedPercentage, sanitizedVersion
             );
+        } catch (txError) {
+            signer.reset(); // resync nonce after a failed send
+            if (isInsufficientFunds(txError)) {
+                throw new Error(`Insufficient blockchain gas tokens in issuer wallet (${wallet.address}) to pay for transaction gas. Please fund the wallet and try again.`);
+            }
+            throw txError;
         }
-        throw txError;
-    }
+    });
 
     console.log(`[BlockchainService] Transaction submitted! Hash: ${tx.hash}. Waiting for block confirmation...`);
+    if (hooks.onSubmitted) {
+        await hooks.onSubmitted(tx.hash);
+    }
 
-    // Wait for confirmation (1 block)
-    const receipt = await tx.wait(1);
-
+    const receipt = await waitForReceipt(tx.hash);
     console.log(`[BlockchainService] 🎉 Transaction confirmed in block ${receipt.blockNumber}! Gas used: ${receipt.gasUsed.toString()}`);
 
     return {
@@ -313,57 +381,67 @@ const issueCertificateOnChain = async (certData) => {
         transactionHash: receipt.hash,
         contractAddress,
         blockNumber: receipt.blockNumber,
-        network: process.env.BLOCKCHAIN_NETWORK || 'polygon-amoy',
+        network: getNetworkLabel(),
         certificateHash: sanitizedHash,
         certificateVersion: sanitizedVersion,
     };
 };
 
 /**
- * Revoke certificate on-chain
- * @param {string} certificateId Unique certificate identifier
- * @returns {Promise<Object>} Transaction details & confirmation metrics
+ * Revoke certificate on-chain, on the contract it was issued on.
  */
-const revokeCertificateOnChain = async (certificateId) => {
+const revokeCertificateOnChain = async (certificateId, contractAddress) => {
     const sanitizedId = String(certificateId || '').trim();
     if (!sanitizedId) {
         throw new Error('certificateId is required for revocation.');
     }
 
-    console.log(`[BlockchainService] Initiating on-chain revocation for Certificate ID: ${sanitizedId}`);
+    const target = contractAddress && ethers.isAddress(contractAddress) ? contractAddress : getDefaultContractAddress();
+    console.log(`[BlockchainService] Initiating on-chain revocation for Certificate ID: ${sanitizedId} on ${target}`);
 
-    const { contract, contractAddress } = getContractInstance();
-
-    // Check if certificate exists on-chain
-    const exists = await contract.certificateExists(sanitizedId);
-    if (!exists) {
+    if (!(await checkCertificateExistsOnChain(sanitizedId, target))) {
         throw new Error(`Certificate ${sanitizedId} does not exist on-chain.`);
     }
 
-    // Submit revocation transaction
-    const tx = await contract.revokeCertificate(sanitizedId);
+    const { signer } = await getIssuerSigner();
+    const contract = await getWriteContract(target);
+
+    const tx = await withWriteLock(async () => {
+        try {
+            return await contract.revokeCertificate(sanitizedId);
+        } catch (err) {
+            signer.reset();
+            throw err;
+        }
+    });
     console.log(`[BlockchainService] Revocation transaction submitted! Hash: ${tx.hash}. Waiting for block confirmation...`);
 
-    const receipt = await tx.wait(1);
+    const receipt = await waitForReceipt(tx.hash);
     console.log(`[BlockchainService] 🎉 Revocation transaction confirmed in block ${receipt.blockNumber}!`);
 
     return {
         success: true,
         transactionHash: receipt.hash,
-        contractAddress,
+        contractAddress: target,
         blockNumber: receipt.blockNumber,
-        network: process.env.BLOCKCHAIN_NETWORK || 'polygon-amoy',
+        network: getNetworkLabel(),
     };
 };
 
 module.exports = {
+    getProvider,
+    getReadContract,
     getContractInstance,
+    getIssuerSigner,
     validateBlockchainConfig,
     checkWalletBalance,
+    getOnChainState,
+    fetchCertificateVerificationFromChain,
     checkCertificateExistsOnChain,
     isCertificateValidOnChain,
     getCertificateFromChain,
-    fetchCertificateVerificationFromChain,
+    getTransactionState,
     issueCertificateOnChain,
     revokeCertificateOnChain,
+    getNetworkLabel,
 };

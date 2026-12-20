@@ -1,6 +1,18 @@
 const Application = require('../models/Application');
 const User = require('../models/User');
 const Doctor = require('../models/Doctor');
+const { DEFAULT_SLOT_MS, getAssessmentWindow, clearAssessmentSchedule } = require('../utils/assessmentWindow');
+
+const MAX_SLOT_MS = 8 * 60 * 60 * 1000;
+
+// Statuses in which the case is waiting on its assigned doctor (or on the
+// applicant for that doctor). A doctor can be swapped out in any of these.
+const REASSIGNABLE_STATUSES = [
+    'DOCTOR_ASSIGNED',
+    'DOCUMENTS_REQUESTED',
+    'SECONDARY_REVIEW',
+    'ASSESSMENT_SCHEDULED',
+];
 
 const ACTIVE_STATUSES = [
     'DRAFT',
@@ -604,6 +616,13 @@ const assignDoctor = async (req, res, next) => {
             });
         }
 
+        if (doctor.isActive === false) {
+            return res.status(400).json({
+                success: false,
+                message: `Dr. ${doctor.name} is deactivated and cannot be assigned new cases`,
+            });
+        }
+
         application.assignedDoctor = doctorId;
         application.status = 'DOCTOR_ASSIGNED';
         application.reviewedBy = req.user._id;
@@ -634,7 +653,9 @@ const assignDoctor = async (req, res, next) => {
  */
 const scheduleAssessment = async (req, res, next) => {
     try {
-        const { assessmentDate, assessmentTimeSlot } = req.body;
+        // assessmentDate = slot START as an absolute ISO instant (computed in the admin's browser)
+        // assessmentEndAt = slot END as an absolute ISO instant (optional; defaults to start + 1h)
+        const { assessmentDate, assessmentEndAt, assessmentTimeSlot } = req.body;
 
         const application = await Application.findById(req.params.id);
         if (!application) {
@@ -646,26 +667,8 @@ const scheduleAssessment = async (req, res, next) => {
 
         const isSlotPassed = (() => {
             if (application.status !== 'ASSESSMENT_SCHEDULED' || !application.assessmentDate) return false;
-            const d = new Date(application.assessmentDate);
-            if (isNaN(d.getTime())) return false;
-            let endTs = d.getTime() + 60 * 60 * 1000;
-            if (application.assessmentTimeSlot && typeof application.assessmentTimeSlot === 'string') {
-                const matches = application.assessmentTimeSlot.match(/\d{1,2}:\d{2}\s*(?:AM|PM)?/gi);
-                if (matches && matches.length >= 2) {
-                    const m = matches[1].match(/(\d{1,2}):(\d{2})\s*(AM|PM)?/i);
-                    if (m) {
-                        let hour = parseInt(m[1], 10);
-                        const min = parseInt(m[2], 10);
-                        const period = m[3]?.toUpperCase();
-                        if (period === 'PM' && hour < 12) hour += 12;
-                        if (period === 'AM' && hour === 12) hour = 0;
-                        const endDate = new Date(d);
-                        endDate.setHours(hour, min, 0, 0);
-                        endTs = endDate.getTime();
-                    }
-                }
-            }
-            return endTs < Date.now();
+            const { endTs } = getAssessmentWindow(application);
+            return Boolean(endTs) && endTs < Date.now();
         })();
 
         const canReschedule = application.status === 'ASSESSMENT_SCHEDULED' && (application.rescheduleRequest?.requested || isSlotPassed);
@@ -706,8 +709,18 @@ const scheduleAssessment = async (req, res, next) => {
             });
         }
 
+        const slotEnd = assessmentEndAt ? new Date(assessmentEndAt) : new Date(scheduledTime.getTime() + DEFAULT_SLOT_MS);
+        if (isNaN(slotEnd.getTime()) || slotEnd <= scheduledTime || slotEnd - scheduledTime > MAX_SLOT_MS) {
+            return res.status(400).json({
+                success: false,
+                message: 'Invalid assessment slot end time (must be after the start and at most 8 hours long)',
+            });
+        }
+
         application.assessmentDate = scheduledTime;
-        application.assessmentTimeSlot = assessmentTimeSlot || scheduledTime.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+        application.assessmentStartAt = scheduledTime;
+        application.assessmentEndAt = slotEnd;
+        application.assessmentTimeSlot = assessmentTimeSlot || scheduledTime.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' });
         application.rescheduleRequest = { requested: false };
         application.status = 'ASSESSMENT_SCHEDULED';
         application._statusChangedBy = req.user._id;
@@ -1051,6 +1064,13 @@ const overrideAndReassign = async (req, res, next) => {
             });
         }
 
+        if (newDoctor.isActive === false) {
+            return res.status(400).json({
+                success: false,
+                message: `Dr. ${newDoctor.name} is deactivated and cannot be assigned new cases`,
+            });
+        }
+
         // Prevent assigning the same doctor who previously rejected
         const isSameAssigned = application.assignedDoctor && application.assignedDoctor.toString() === doctorId.toString();
         const isPreviousDoctor = application.previousDoctors?.some((pd) => pd.doctor?.toString() === doctorId.toString());
@@ -1084,6 +1104,109 @@ const overrideAndReassign = async (req, res, next) => {
         res.json({
             success: true,
             message: `Medical Authority override exercised. Reassigned to Dr. ${newDoctor.name} for Secondary Review.`,
+            data: application,
+        });
+    } catch (error) {
+        next(error);
+    }
+};
+
+/**
+ * @desc    Replace the assigned doctor on an in-progress case (doctor unavailable,
+ *          deactivated, conflict of interest, ...). This is an administrative swap,
+ *          not a Medical Authority override, so it does not use up the one-time override.
+ * @route   PUT /api/applications/:id/reassign-doctor
+ * @access  Private (Admin)
+ */
+const reassignDoctor = async (req, res, next) => {
+    try {
+        const { doctorId, remarks } = req.body;
+        const trimmedRemarks = (remarks || '').trim();
+
+        if (!doctorId) {
+            return res.status(400).json({ success: false, message: 'Please select the new doctor' });
+        }
+        if (!trimmedRemarks) {
+            return res.status(400).json({ success: false, message: 'A reason is required to reassign the doctor' });
+        }
+
+        const application = await Application.findById(req.params.id);
+        if (!application) {
+            return res.status(404).json({ success: false, message: 'Application not found' });
+        }
+
+        if (!REASSIGNABLE_STATUSES.includes(application.status)) {
+            return res.status(400).json({
+                success: false,
+                message: `Doctor can only be reassigned while the case is with the doctor (current status: ${application.status}). Use the Medical Authority override after an evaluation or rejection.`,
+            });
+        }
+
+        const newDoctor = await Doctor.findById(doctorId);
+        if (!newDoctor) {
+            return res.status(404).json({ success: false, message: 'Target doctor not found' });
+        }
+        if (newDoctor.isActive === false) {
+            return res.status(400).json({
+                success: false,
+                message: `Dr. ${newDoctor.name} is deactivated and cannot be assigned new cases`,
+            });
+        }
+
+        const currentDoctorId = application.assignedDoctor ? application.assignedDoctor.toString() : null;
+        if (currentDoctorId === newDoctor._id.toString()) {
+            return res.status(400).json({ success: false, message: 'This doctor is already assigned to the case' });
+        }
+        if (application.previousDoctors?.some((pd) => pd.doctor?.toString() === newDoctor._id.toString())) {
+            return res.status(400).json({
+                success: false,
+                message: 'Cannot reassign to a doctor who previously rejected this application',
+            });
+        }
+
+        // Old doctor may have been deleted before soft-delete existed — tolerate that
+        const oldDoctor = currentDoctorId ? await Doctor.findById(currentDoctorId).select('name') : null;
+        const oldDoctorLabel = oldDoctor ? `Dr. ${oldDoctor.name}` : 'an unavailable doctor';
+        const previousStatus = application.status;
+
+        application.assignedDoctor = newDoctor._id;
+        // The new doctor must review the documents themselves before anything is scheduled
+        application.documentsApprovedByDoctor = false;
+        clearAssessmentSchedule(application);
+        // While waiting on the applicant for documents, keep that status; otherwise
+        // send the case back to the new doctor's document review.
+        if (previousStatus !== 'DOCUMENTS_REQUESTED') {
+            application.status = application.isSecondaryReview ? 'SECONDARY_REVIEW' : 'DOCTOR_ASSIGNED';
+        }
+        application.reviewedBy = req.user._id;
+
+        const historyRemarks = `Doctor reassigned from ${oldDoctorLabel} to Dr. ${newDoctor.name}. Reason: ${trimmedRemarks}`;
+        if (application.status !== previousStatus) {
+            application._statusChangedBy = req.user._id;
+            application._statusChangedByRole = 'ADMIN';
+            application._statusRemarks = historyRemarks;
+        } else {
+            // Status unchanged, so the pre-save hook won't log it — record it explicitly
+            application.statusHistory.push({
+                status: application.status,
+                changedBy: req.user._id,
+                changedByRole: 'ADMIN',
+                changedByModel: 'Admin',
+                remarks: historyRemarks,
+                timestamp: new Date(),
+                changedAt: new Date(),
+            });
+        }
+        await application.save();
+
+        if (currentDoctorId) {
+            await Doctor.updateOne({ _id: currentDoctorId }, { $pull: { assignedCases: application._id } });
+        }
+        await Doctor.updateOne({ _id: newDoctor._id }, { $addToSet: { assignedCases: application._id } });
+
+        res.json({
+            success: true,
+            message: `Case reassigned to Dr. ${newDoctor.name}. The new doctor must review the documents before the assessment is scheduled.`,
             data: application,
         });
     } catch (error) {
@@ -1178,6 +1301,7 @@ module.exports = {
     addRemarks,
     acceptDoctorRejection,
     overrideAndReassign,
+    reassignDoctor,
     getApplicationHistory,
     requestReschedule,
 };

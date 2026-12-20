@@ -92,6 +92,30 @@ const certificateSchema = new mongoose.Schema(
             type: Boolean,
             default: false,
         },
+        // Pending-first issuance: the record is written with blockchainStatus PENDING
+        // before the transaction is sent, so a failure at any later step is resumable.
+        blockchainError: {
+            type: String,
+            default: null,
+        },
+        lastAttemptAt: {
+            type: Date,
+            default: null,
+        },
+        // Non-PII parameters sent on-chain, kept so a retry re-sends identical data
+        onChainMeta: {
+            authorityId: String,
+            doctorId: String,
+            hospitalId: String,
+        },
+        revocationTxHash: {
+            type: String,
+            default: null,
+        },
+        revokedAt: {
+            type: Date,
+            default: null,
+        },
     },
     {
         timestamps: true,

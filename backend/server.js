@@ -18,6 +18,7 @@ const certificateRoutes = require('./routes/certificateRoutes');
 const schemeRoutes = require('./routes/schemeRoutes');
 const productRoutes = require('./routes/productRoutes');
 const orderRoutes = require('./routes/orderRoutes');
+const fileRoutes = require('./routes/fileRoutes');
 
 const app = express();
 
@@ -35,8 +36,10 @@ app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
 app.use(csrfProtection);
 
-// Serve uploaded files
-app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
+// Only product images are public. Applicant documents, doctor evidence and
+// certificate PDFs contain personal/medical data and are served exclusively via
+// authenticated endpoints (/api/files/*, /api/certificates/:id/download).
+app.use('/uploads/products', express.static(path.join(__dirname, 'uploads', 'products')));
 
 // Disable caching for all API responses so DB changes sync in real-time
 app.use('/api', (req, res, next) => {
@@ -54,6 +57,7 @@ app.use('/api/certificates', certificateRoutes);
 app.use('/api/schemes', schemeRoutes);
 app.use('/api/products', productRoutes);
 app.use('/api/orders', orderRoutes);
+app.use('/api/files', fileRoutes);
 
 // Health check
 app.get('/api/health', (req, res) => {
@@ -67,6 +71,15 @@ app.use(errorHandler);
 const PORT = process.env.PORT || 5000;
 
 const blockchainService = require('./services/blockchainService');
+const { assertEncryptionConfigured } = require('./utils/encryption');
+
+// Fail fast: never run with a missing/weak field-encryption key (no built-in fallback)
+try {
+    assertEncryptionConfigured();
+} catch (encErr) {
+    console.error(`✗ ${encErr.message}`);
+    process.exit(1);
+}
 
 mongoose
     .connect(process.env.MONGO_URI)

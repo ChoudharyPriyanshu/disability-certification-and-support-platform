@@ -1,4 +1,7 @@
 node_modules/
 .env
+# Issuer wallet keystore / password files — never commit
+secrets/
+*.keystore.json
 uploads/
 *.log

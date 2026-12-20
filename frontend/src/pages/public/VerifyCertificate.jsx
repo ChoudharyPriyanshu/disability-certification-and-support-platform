@@ -1,8 +1,29 @@
 import { useState, useEffect, useCallback } from 'react'
 import { useParams } from 'react-router-dom'
 import { certificateService } from '../../services/apiServices'
-import { Search, CheckCircle, XCircle, AlertTriangle, Shield, ExternalLink, RefreshCw } from 'lucide-react'
+import { Search, CheckCircle, XCircle, AlertTriangle, Shield, ExternalLink, RefreshCw, FileUp, Info } from 'lucide-react'
 import { motion, AnimatePresence } from 'framer-motion'
+
+// SHA-256 of a file, computed entirely in the browser — the PDF is never uploaded.
+const sha256OfFile = async (file) => {
+    if (!window.crypto?.subtle) {
+        throw new Error('Your browser cannot compute file hashes on this connection (HTTPS is required).')
+    }
+    const digest = await window.crypto.subtle.digest('SHA-256', await file.arrayBuffer())
+    return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+// Shown instead of the generic NOT_FOUND when a held PDF matches nothing
+const PDF_NO_MATCH_CONFIG = {
+    title: 'NO MATCH — POSSIBLE FORGERY',
+    badgeText: 'This PDF Does Not Match Any Issued Certificate',
+    borderColor: '#fca5a5',
+    bgColor: '#fff1f2',
+    textColor: '#9f1239',
+    subTextColor: '#be123c',
+    icon: AlertTriangle,
+    iconClass: 'failure',
+}
 
 const STATUS_CONFIG = {
     VERIFIED: {
@@ -78,24 +99,23 @@ const STATUS_CONFIG = {
 }
 
 const VerifyCertificate = () => {
-    const { certificateNumber } = useParams()
+    const { certificateNumber, hash: hashParam } = useParams()
     const initialQuery = certificateNumber || ''
 
     const [query, setQuery] = useState(initialQuery)
     const [result, setResult] = useState(null)
     const [loading, setLoading] = useState(false)
     const [searched, setSearched] = useState(false)
+    const [pdfName, setPdfName] = useState('')
+    const [pdfError, setPdfError] = useState('')
 
-    const runVerification = useCallback(async (searchId) => {
-        const targetId = (searchId !== undefined ? searchId : query).trim()
-        if (!targetId) return
-
+    const runQuery = useCallback(async (request) => {
         setLoading(true)
         setResult(null)
         setSearched(false)
 
         try {
-            const { data } = await certificateService.verify(targetId)
+            const { data } = await request()
             setResult(data)
             setSearched(true)
         } catch (err) {
@@ -108,22 +128,53 @@ const VerifyCertificate = () => {
         } finally {
             setLoading(false)
         }
-    }, [query])
+    }, [])
+
+    const runVerification = useCallback(async (searchId) => {
+        const targetId = (searchId !== undefined ? searchId : query).trim()
+        if (!targetId) return
+        setPdfName('')
+        await runQuery(() => certificateService.verify(targetId))
+    }, [query, runQuery])
 
     useEffect(() => {
-        if (initialQuery) {
+        if (hashParam) {
+            runQuery(() => certificateService.verifyByHash(hashParam))
+        } else if (initialQuery) {
             setQuery(initialQuery)
             runVerification(initialQuery)
         }
-    }, [initialQuery, runVerification])
+    }, [initialQuery, hashParam, runVerification, runQuery])
 
     const handleVerify = (e) => {
         e.preventDefault()
         runVerification()
     }
 
+    // Holder-side check: does the exact PDF the verifier was handed match the on-chain hash?
+    const handlePdfSelected = async (e) => {
+        const file = e.target.files?.[0]
+        e.target.value = ''
+        if (!file) return
+        setPdfError('')
+        if (file.type && file.type !== 'application/pdf') {
+            setPdfError('Please choose the certificate PDF file.')
+            return
+        }
+        try {
+            const hash = await sha256OfFile(file)
+            setPdfName(file.name)
+            await runQuery(() => certificateService.verifyByHash(hash))
+        } catch (err) {
+            setPdfError(err.message || 'Could not read the selected file.')
+        }
+    }
+
     const currentStatus = result?.verificationStatus || (result?.verified ? 'VERIFIED' : 'NOT_FOUND')
-    const statusCfg = STATUS_CONFIG[currentStatus] || STATUS_CONFIG.INVALID
+    const isPdfCheck = result?.matchedBy === 'DOCUMENT_HASH'
+    const statusCfg = (isPdfCheck && currentStatus === 'NOT_FOUND')
+        ? PDF_NO_MATCH_CONFIG
+        : (STATUS_CONFIG[currentStatus] || STATUS_CONFIG.INVALID)
     const StatusIcon = statusCfg.icon
 
     return (
@@ -167,6 +218,32 @@ const VerifyCertificate = () => {
                     </button>
                 </form>
 
+                {/* Holder-side PDF check */}
+                <div style={{ marginTop: '-16px', marginBottom: '32px', padding: '16px', borderRadius: '10px', border: '1px dashed #cbd5e1', background: 'white' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap' }}>
+                        <div style={{ flex: '1 1 260px' }}>
+                            <div style={{ fontSize: '13.5px', fontWeight: 700, color: 'var(--color-slate-800, #1e293b)' }}>
+                                Were you handed a certificate PDF?
+                            </div>
+                            <div style={{ fontSize: '12.5px', color: 'var(--color-slate-500, #64748b)', lineHeight: 1.5 }}>
+                                Check that exact file against the blockchain. Its fingerprint is computed in your browser; the file is never uploaded.
+                            </div>
+                        </div>
+                        <label className="btn btn-secondary" style={{ cursor: loading ? 'not-allowed' : 'pointer', height: '40px', display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                            <FileUp size={16} /> Check PDF
+                            <input type="file" accept="application/pdf,.pdf" onChange={handlePdfSelected} disabled={loading} style={{ display: 'none' }} />
+                        </label>
+                    </div>
+                    {pdfName && !pdfError && (
+                        <div style={{ marginTop: '8px', fontSize: '12px', color: 'var(--color-slate-500, #64748b)' }}>
+                            Checked file: <strong>{pdfName}</strong>
+                        </div>
+                    )}
+                    {pdfError && (
+                        <div style={{ marginTop: '8px', fontSize: '12.5px', color: '#b91c1c' }}>{pdfError}</div>
+                    )}
+                </div>
+
                 {/* Result Card */}
                 <AnimatePresence mode="wait">
                     {searched && result && (
@@ -208,12 +285,23 @@ const VerifyCertificate = () => {
                                     {result.message}
                                 </p>
 
+                                {/* An ID lookup proves the ID is real, not that a given PDF is unaltered */}
+                                {!isPdfCheck && currentStatus === 'VERIFIED' && (
+                                    <div style={{ display: 'flex', gap: '8px', alignItems: 'flex-start', marginBottom: '20px', padding: '10px 12px', borderRadius: '8px', background: 'white', border: `1px solid ${statusCfg.borderColor}`, fontSize: '12.5px', color: 'var(--color-slate-700, #334155)', lineHeight: 1.5 }}>
+                                        <Info size={15} style={{ flexShrink: 0, marginTop: '1px' }} />
+                                        <span>
+                                            This confirms the certificate ID is genuine. Make sure the holder's masked name and the details below match the document you were shown, or use <strong>Check PDF</strong> above to confirm the file itself is unaltered.
+                                        </span>
+                                    </div>
+                                )}
+
                                 {/* Safe Metadata Table (Zero PII!) */}
                                 {(result.certificateId || result.data?.certificateNumber) && (
                                     <div style={{ borderTop: `1px solid ${statusCfg.borderColor}`, paddingTop: '20px', textAlign: 'left' }}>
                                         <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
                                             {[
                                                 { label: 'Certificate ID', value: result.certificateId || result.data?.certificateNumber },
+                                                { label: 'Certificate Holder', value: result.holderNameMasked },
                                                 { label: 'Disability Category', value: result.disabilityCategory || result.data?.disabilityType },
                                                 { label: 'Disability Percentage', value: result.disabilityPercentage !== undefined ? `${result.disabilityPercentage}%` : (result.data?.disabilityPercentage ? `${result.data.disabilityPercentage}%` : '—') },
                                                 { label: 'Issue Date', value: (result.issueDate || result.data?.issuedDate) ? new Date(result.issueDate || result.data?.issuedDate).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' }) : '—' },
@@ -260,7 +348,7 @@ const VerifyCertificate = () => {
 
                 <p style={{ textAlign: 'center', fontSize: '12px', color: 'var(--color-slate-400, #94a3b8)', marginTop: '32px', lineHeight: 1.6 }}>
                     SAKSHAM Disability Certificates are anchored to the Polygon Amoy Testnet.<br />
-                    No personally identifiable information (PII) is exposed on-chain or in public verification outputs.
+                    No personally identifiable information (PII) is stored on-chain. Verification shows only a masked holder name.
                 </p>
             </div>
         </div>

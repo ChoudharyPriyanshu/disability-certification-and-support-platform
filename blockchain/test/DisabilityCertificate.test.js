@@ -8,13 +8,13 @@ describe("DisabilityCertificate Legacy Wrapper Test", function () {
   beforeEach(async function () {
     [owner] = await ethers.getSigners();
     const DisabilityCertificate = await ethers.getContractFactory("DisabilityCertificate");
-    contract = await DisabilityCertificate.deploy();
+    contract = await DisabilityCertificate.deploy(owner.address, owner.address);
     await contract.waitForDeployment();
   });
 
   it("Should deploy DisabilityCertificate wrapper successfully", async function () {
     expect(await contract.getAddress()).to.be.properAddress;
-    expect(await contract.owner()).to.equal(owner.address);
+    expect(await contract.hasRole(await contract.ISSUER_ROLE(), owner.address)).to.be.true;
   });
 
   it("Should issue and verify a certificate using the new production interface", async function () {

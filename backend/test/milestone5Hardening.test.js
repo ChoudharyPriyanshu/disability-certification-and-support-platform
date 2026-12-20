@@ -138,7 +138,11 @@ async function runMilestone5HardeningTests() {
                 throw new Error(`SECURITY ALERT: Public verification response exposed PII field '${key}'!`);
             }
         }
-        console.log(' ✅ Zero PII Audit Passed cleanly!');
+        // The only holder identifier allowed is a MASKED name (B-1), never the real one
+        if (verRes.holderNameMasked && verRes.holderNameMasked === dummyApp.applicantName) {
+            throw new Error('SECURITY ALERT: holderNameMasked exposes the unmasked applicant name!');
+        }
+        console.log(` ✅ Zero PII Audit Passed cleanly! (masked holder: ${verRes.holderNameMasked})`);
 
         // Test 6: Certificate Revocation Lifecycle -> REVOKED
         console.log('\n[Test 6] Testing On-Chain Certificate Revocation Lifecycle...');

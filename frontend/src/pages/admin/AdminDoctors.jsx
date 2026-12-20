@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react'
 import { Link } from 'react-router-dom'
 import api from '../../utils/api'
 import DashboardLayout from '../../layouts/DashboardLayout'
-import { Stethoscope, Plus, Trash2, UserCheck } from 'lucide-react'
+import { Stethoscope, Plus, UserX, UserCheck } from 'lucide-react'
 import { motion } from 'framer-motion'
 import toast from 'react-hot-toast'
 
@@ -25,14 +25,27 @@ const AdminDoctors = () => {
 
     useEffect(() => { fetchDoctors() }, [])
 
-    const handleDelete = async (id, name) => {
-        if (!window.confirm(`Remove Dr. ${name} from the platform?`)) return
+    // Doctors are deactivated, never deleted, so their past cases and certificates stay intact
+    const handleDeactivate = async (id, name) => {
+        if (!window.confirm(`Deactivate Dr. ${name}? They will no longer be able to sign in or receive cases.`)) return
         try {
-            await api.delete(`/auth/doctors/${id}`)
-            setDoctors(prev => prev.filter(d => d._id !== id))
-            toast.success(`Dr. ${name} removed`)
+            const res = await api.put(`/auth/doctors/${id}/deactivate`)
+            setDoctors(prev => prev.map(d => d._id === id ? { ...d, isActive: false } : d))
+            toast.success(res.data?.message || `Dr. ${name} deactivated`)
         } catch (err) {
-            toast.error(err.response?.data?.message || 'Could not remove doctor')
+            const data = err.response?.data
+            const refs = data?.openCases?.map(c => `#${c.ref}`).join(', ')
+            toast.error(refs ? `${data.message} Open cases: ${refs}` : (data?.message || 'Could not deactivate doctor'), { duration: 7000 })
+        }
+    }
+
+    const handleActivate = async (id, name) => {
+        try {
+            const res = await api.put(`/auth/doctors/${id}/activate`)
+            setDoctors(prev => prev.map(d => d._id === id ? { ...d, isActive: true } : d))
+            toast.success(res.data?.message || `Dr. ${name} reactivated`)
+        } catch (err) {
+            toast.error(err.response?.data?.message || 'Could not reactivate doctor')
         }
     }
 
@@ -65,7 +78,8 @@ const AdminDoctors = () => {
                                 <th>Doctor</th>
                                 <th>Specialization</th>
                                 <th>Hospital</th>
-                                <th>Cases Assigned</th>
+                                <th>Open Cases</th>
+                                <th>Status</th>
                                 <th>Joined</th>
                                 <th></th>
                             </tr>
@@ -95,20 +109,37 @@ const AdminDoctors = () => {
                                     <td style={{ fontSize: '13px', color: 'var(--color-slate-600)' }}>{doc.hospital}</td>
                                     <td>
                                         <span className="badge badge-assigned">
-                                            {doc.assignedCases?.length || 0} cases
+                                            {doc.activeCaseCount ?? 0} open
+                                        </span>
+                                    </td>
+                                    <td>
+                                        <span className={`badge ${doc.isActive === false ? 'badge-rejected' : 'badge-approved'}`}>
+                                            {doc.isActive === false ? 'Deactivated' : 'Active'}
                                         </span>
                                     </td>
                                     <td style={{ fontSize: '12px', color: 'var(--color-slate-400)' }}>
                                         {new Date(doc.createdAt).toLocaleDateString('en-IN')}
                                     </td>
                                     <td>
-                                        <button
-                                            onClick={() => handleDelete(doc._id, doc.name)}
-                                            className="btn btn-ghost btn-sm"
-                                            style={{ color: 'var(--color-danger)', padding: '4px 8px' }}
-                                        >
-                                            <Trash2 size={14} />
-                                        </button>
+                                        {doc.isActive === false ? (
+                                            <button
+                                                onClick={() => handleActivate(doc._id, doc.name)}
+                                                className="btn btn-ghost btn-sm"
+                                                style={{ padding: '4px 8px', display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '12px' }}
+                                                title="Reactivate doctor"
+                                            >
+                                                <UserCheck size={14} /> Reactivate
+                                            </button>
+                                        ) : (
+                                            <button
+                                                onClick={() => handleDeactivate(doc._id, doc.name)}
+                                                className="btn btn-ghost btn-sm"
+                                                style={{ color: 'var(--color-danger)', padding: '4px 8px', display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '12px' }}
+                                                title="Deactivate doctor"
+                                            >
+                                                <UserX size={14} /> Deactivate
+                                            </button>
+                                        )}
                                     </td>
                                 </motion.tr>
                             ))}

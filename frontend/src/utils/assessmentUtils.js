@@ -51,7 +51,13 @@ export const getAssessmentState = (app) => {
         return { phase: isCompleted ? 'COMPLETED' : 'UNSCHEDULED', startTs: null, endTs: null, isFuture: false, isLive: false, isPassed: false, isCompleted }
     }
 
-    const { startTs, endTs } = getAssessmentRange(app.assessmentDate, app.assessmentTimeSlot)
+    // Prefer the absolute UTC window stored at scheduling time (same for every role and
+    // timezone); fall back to parsing the slot label only for older records.
+    const storedStart = app.assessmentStartAt ? new Date(app.assessmentStartAt).getTime() : NaN
+    const storedEnd = app.assessmentEndAt ? new Date(app.assessmentEndAt).getTime() : NaN
+    const { startTs, endTs } = (!isNaN(storedStart) && !isNaN(storedEnd))
+        ? { startTs: storedStart, endTs: storedEnd }
+        : getAssessmentRange(app.assessmentDate, app.assessmentTimeSlot)
     const now = Date.now()
 
     if (isCompleted) {
