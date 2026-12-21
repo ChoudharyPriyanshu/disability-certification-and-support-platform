@@ -1,13 +1,45 @@
 const nodemailer = require('nodemailer');
 
+const hasSmtpConfig = () => Boolean(process.env.SMTP_HOST && process.env.SMTP_USER);
+
+let transporter = null;
+const getTransporter = () => {
+    if (!transporter) {
+        transporter = nodemailer.createTransport({
+            host: process.env.SMTP_HOST,
+            port: parseInt(process.env.SMTP_PORT || '587', 10),
+            secure: process.env.SMTP_SECURE === 'true',
+            auth: {
+                user: process.env.SMTP_USER,
+                pass: process.env.SMTP_PASS,
+            },
+        });
+    }
+    return transporter;
+};
+
+const fromAddress = () => `"${process.env.SMTP_FROM_NAME || 'SAKSHAM Support'}" <${process.env.SMTP_FROM_EMAIL || process.env.SMTP_USER}>`;
+
+/**
+ * Send a generic email. Without SMTP config (local dev) the message is only
+ * summarised in the server log — the body is not printed.
+ * @returns {Promise<boolean>} true when actually sent
+ */
+const sendMail = async ({ to, subject, html, text }) => {
+    if (!hasSmtpConfig()) {
+        console.log(`[EmailService] (dev, SMTP not configured) Would send "${subject}" to ${to}`);
+        return false;
+    }
+    await getTransporter().sendMail({ from: fromAddress(), to, subject, html, text });
+    return true;
+};
+
 /**
  * Send doctor onboarding email with login URL and temporary password.
  * If SMTP environment variables are configured, dispatches real email via nodemailer.
  * If SMTP environment variables are missing (local dev), cleanly logs credentials to console.
  */
 const sendDoctorOnboardingEmail = async ({ email, name, tempPassword, loginUrl }) => {
-    const hasSmtpConfig = process.env.SMTP_HOST && process.env.SMTP_USER;
-
     const emailSubject = 'Welcome to SAKSHAM Platform — Your Medical Authority Account Credentials';
     const emailHtml = `
       <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 8px; background-color: #ffffff;">
@@ -40,19 +72,9 @@ const sendDoctorOnboardingEmail = async ({ email, name, tempPassword, loginUrl }
       </div>
     `;
 
-    if (hasSmtpConfig) {
-        const transporter = nodemailer.createTransport({
-            host: process.env.SMTP_HOST,
-            port: parseInt(process.env.SMTP_PORT || '587', 10),
-            secure: process.env.SMTP_SECURE === 'true',
-            auth: {
-                user: process.env.SMTP_USER,
-                pass: process.env.SMTP_PASS,
-            },
-        });
-
-        await transporter.sendMail({
-            from: `"${process.env.SMTP_FROM_NAME || 'SAKSHAM Support'}" <${process.env.SMTP_FROM_EMAIL || process.env.SMTP_USER}>`,
+    if (hasSmtpConfig()) {
+        await getTransporter().sendMail({
+            from: fromAddress(),
             to: email,
             subject: emailSubject,
             html: emailHtml,
@@ -72,4 +94,6 @@ const sendDoctorOnboardingEmail = async ({ email, name, tempPassword, loginUrl }
 
 module.exports = {
     sendDoctorOnboardingEmail,
+    sendMail,
+    hasSmtpConfig,
 };

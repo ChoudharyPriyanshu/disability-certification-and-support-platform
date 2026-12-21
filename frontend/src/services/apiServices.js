@@ -31,6 +31,7 @@ export const applicationService = {
     }),
     requestReschedule: (id, data) => api.post(`/applications/${id}/request-reschedule`, data),
     // Admin
+    getAdminOverview: () => api.get('/applications/admin/overview'),
     getAll: (params) => api.get('/applications', { params }),
     review: (id, data) => api.put(`/applications/${id}/review`, data),
     assignDoctor: (id, data) => api.put(`/applications/${id}/assign-doctor`, data),
@@ -56,7 +57,10 @@ export const doctorService = {
 }
 
 export const certificateService = {
-    generate: (applicationId) => api.post(`/certificates/generate/${applicationId}`),
+    // `reason` is required only when re-issuing after a revocation
+    generate: (applicationId, data = {}) => api.post(`/certificates/generate/${applicationId}`, data),
+    revoke: (id, data) => api.put(`/certificates/${id}/revoke`, data),
+    getForApplication: (applicationId) => api.get(`/certificates/application/${applicationId}`),
     getMyCertificates: () => api.get('/certificates/my'),
     getAll: () => api.get('/certificates'),
     verify: (hash) => api.get(`/certificates/verify/${hash}`),
@@ -88,4 +92,8 @@ export const orderService = {
     createPayment: (id) => api.post(`/orders/${id}/payment`),
     verifyPayment: (id, data) => api.post(`/orders/${id}/verify-payment`, data),
     getAll: () => api.get('/orders'),
+}
+
+export const healthService = {
+    getDetails: () => api.get('/health/details'),
 }

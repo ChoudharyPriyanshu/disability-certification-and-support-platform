@@ -1,5 +1,5 @@
 const Application = require('../models/Application');
-const User = require('../models/User');
+const Certificate = require('../models/Certificate');
 const Doctor = require('../models/Doctor');
 const { DEFAULT_SLOT_MS, getAssessmentWindow, clearAssessmentSchedule } = require('../utils/assessmentWindow');
 
@@ -14,19 +14,47 @@ const REASSIGNABLE_STATUSES = [
     'ASSESSMENT_SCHEDULED',
 ];
 
-const ACTIVE_STATUSES = [
-    'DRAFT',
-    'SUBMITTED',
-    'UNDER_REVIEW',
-    'DOCTOR_ASSIGNED',
-    'ASSESSMENT_SCHEDULED',
-    'ASSESSMENT_COMPLETED',
-    'EVALUATION_SUBMITTED',
-    'DOCTOR_APPROVED',
-    'DOCUMENTS_REQUESTED',
-    'DOCTOR_REJECTED',
-    'SECONDARY_REVIEW',
-];
+const { IN_PROGRESS_STATUSES } = Application;
+
+// Statuses from which the Medical Authority may reject outright (W-11). Mirrors the
+// admin UI: before a doctor is involved, or once the doctor's evaluation is in.
+// Doctor-rejected cases go through accept-rejection / override instead.
+const ADMIN_REJECTABLE_STATUSES = ['SUBMITTED', 'UNDER_REVIEW', 'EVALUATION_SUBMITTED', 'DOCTOR_APPROVED', 'ASSESSMENT_COMPLETED'];
+
+const refOf = (application) => application._id.toString().slice(-8).toUpperCase();
+
+/**
+ * W-4: why this applicant may not start a new application, or null if they may.
+ *  - another application is already in progress, or
+ *  - an approved application still stands (certificate active or not yet issued).
+ * A new application is allowed again only once the earlier certificate is revoked.
+ */
+const getApplyBlocker = async (applicantId, excludeId) => {
+    const query = { applicant: applicantId, status: { $in: IN_PROGRESS_STATUSES } };
+    if (excludeId) query._id = { $ne: excludeId };
+    const inProgress = await Application.findOne(query).select('status');
+    if (inProgress) {
+        return `You already have an active application in progress (Ref: ${refOf(inProgress)}, Status: ${inProgress.status.replace(/_/g, ' ')}).`;
+    }
+
+    const approved = await Application.find({ applicant: applicantId, status: 'APPROVED' }).select('_id');
+    for (const app of approved) {
+        const latestCert = await Certificate.findOne({ application: app._id }).sort({ createdAt: -1 }).select('status certificateNumber');
+        if (!latestCert) {
+            return `Your application (Ref: ${refOf(app)}) has been approved and its certificate is being issued. A new application is not needed.`;
+        }
+        if (latestCert.status !== 'revoked') {
+            return `You already hold a disability certificate (${latestCert.certificateNumber}). A new application can only be made if that certificate is revoked.`;
+        }
+    }
+    return null;
+};
+
+/** W-5: the unique partial index on { applicant, isActiveCase } fired — a racing submit won */
+const isDuplicateActiveError = (err) => err?.code === 11000
+    && (Boolean(err.keyPattern?.applicant) || /one_active_application/.test(err.message || ''));
+
+const DUPLICATE_ACTIVE_MESSAGE = 'Cannot submit duplicate active application — you already have an active application in progress.';
 
 /**
  * @desc    Submit new application
@@ -47,17 +75,12 @@ const submitApplication = async (req, res, next) => {
             phone,
         } = req.body;
 
-        // Check for existing active non-draft application
-        const existingActive = await Application.findOne({
-            applicant: req.user._id,
-            status: { $in: ACTIVE_STATUSES.filter((s) => s !== 'DRAFT') },
-            _id: { $ne: draftId },
-        });
-
-        if (existingActive) {
+        // W-4: no second application while one is in progress or a certificate stands
+        const blocker = await getApplyBlocker(req.user._id, draftId);
+        if (blocker) {
             return res.status(400).json({
                 success: false,
-                message: `Cannot submit duplicate active application — you already have an active application in progress (Ref: ${existingActive._id.toString().slice(-8).toUpperCase()}, Status: ${existingActive.status.replace(/_/g, ' ')}).`,
+                message: `Cannot submit application — ${blocker}`,
             });
         }
 
@@ -101,15 +124,6 @@ const submitApplication = async (req, res, next) => {
             application.disabilityDescription = disabilityDescription || application.disabilityDescription;
             application.congenitalOrAcquired = congenitalOrAcquired || application.congenitalOrAcquired;
             application.status = 'SUBMITTED';
-            application.statusHistory.push({
-                status: 'SUBMITTED',
-                changedAt: new Date(),
-                timestamp: new Date(),
-                changedBy: req.user._id,
-                changedByRole: 'PWD_USER',
-                changedByModel: 'User',
-                remarks: 'Application submitted',
-            });
         } else {
             application = new Application({
                 applicant: req.user._id,
@@ -122,19 +136,13 @@ const submitApplication = async (req, res, next) => {
                 disabilityDescription,
                 congenitalOrAcquired,
                 status: 'SUBMITTED',
-                statusHistory: [
-                    {
-                        status: 'SUBMITTED',
-                        changedAt: new Date(),
-                        timestamp: new Date(),
-                        changedBy: req.user._id,
-                        changedByRole: 'PWD_USER',
-                        changedByModel: 'User',
-                        remarks: 'Application submitted',
-                    },
-                ],
             });
         }
+
+        // W-14: the pre-save hook writes the single SUBMITTED history entry
+        application._statusChangedBy = req.user._id;
+        application._statusChangedByRole = 'PWD_USER';
+        application._statusRemarks = 'Application submitted';
 
         // Handle document uploads if files were attached
         if (req.files && req.files.length > 0) {
@@ -153,6 +161,9 @@ const submitApplication = async (req, res, next) => {
             data: application,
         });
     } catch (error) {
+        if (isDuplicateActiveError(error)) {
+            return res.status(400).json({ success: false, message: DUPLICATE_ACTIVE_MESSAGE });
+        }
         next(error);
     }
 };
@@ -176,16 +187,11 @@ const saveDraft = async (req, res, next) => {
             phone,
         } = req.body;
 
-        // Check if user has an active non-draft application
-        const existingSubmitted = await Application.findOne({
-            applicant: req.user._id,
-            status: { $in: ACTIVE_STATUSES.filter((s) => s !== 'DRAFT') },
-        });
-
-        if (existingSubmitted) {
+        const blocker = await getApplyBlocker(req.user._id);
+        if (blocker) {
             return res.status(400).json({
                 success: false,
-                message: `Cannot create draft — you already have an active application in progress (Ref: ${existingSubmitted._id.toString().slice(-8).toUpperCase()}).`,
+                message: `Cannot create draft — ${blocker}`,
             });
         }
 
@@ -301,6 +307,14 @@ const submitDraft = async (req, res, next) => {
             });
         }
 
+        const blocker = await getApplyBlocker(req.user._id, application._id);
+        if (blocker) {
+            return res.status(400).json({
+                success: false,
+                message: `Cannot submit application — ${blocker}`,
+            });
+        }
+
         const {
             disabilityType,
             disabilityDescription,
@@ -329,15 +343,9 @@ const submitDraft = async (req, res, next) => {
         }
 
         application.status = 'SUBMITTED';
-        application.statusHistory.push({
-            status: 'SUBMITTED',
-            changedAt: new Date(),
-            timestamp: new Date(),
-            changedBy: req.user._id,
-            changedByRole: 'PWD_USER',
-            changedByModel: 'User',
-            remarks: 'Draft submitted as formal application',
-        });
+        application._statusChangedBy = req.user._id;
+        application._statusChangedByRole = 'PWD_USER';
+        application._statusRemarks = 'Draft submitted as formal application';
 
         if (req.files && req.files.length > 0) {
             const newDocs = req.files.map((file) => ({
@@ -356,6 +364,9 @@ const submitDraft = async (req, res, next) => {
             data: application,
         });
     } catch (error) {
+        if (isDuplicateActiveError(error)) {
+            return res.status(400).json({ success: false, message: DUPLICATE_ACTIVE_MESSAGE });
+        }
         next(error);
     }
 };
@@ -759,7 +770,8 @@ const approveApplication = async (req, res, next) => {
             });
         }
 
-        if (!application.doctorEvaluation || !application.doctorEvaluation.disabilityPercentage) {
+        // W-7: 0% is a valid assessment, so check for "missing", not "falsy"
+        if (!application.doctorEvaluation?.submittedAt || application.doctorEvaluation.disabilityPercentage == null) {
             return res.status(400).json({
                 success: false,
                 message: 'Cannot approve — doctor evaluation not submitted',
@@ -807,9 +819,17 @@ const addRemarks = async (req, res, next) => {
         }
 
         application.adminRemarks = remarks.trim();
-        application._statusChangedBy = req.user._id;
-        application._statusChangedByRole = req.user.role;
-        application._statusRemarks = `Admin remark added: ${remarks.trim()}`;
+        // W-15: the status does not change, so the pre-save hook would not log this —
+        // record the remark in the timeline explicitly.
+        application.statusHistory.push({
+            status: application.status,
+            changedBy: req.user._id,
+            changedByRole: 'ADMIN',
+            changedByModel: 'Admin',
+            remarks: `Admin remark added: ${remarks.trim()}`,
+            timestamp: new Date(),
+            changedAt: new Date(),
+        });
         await application.save();
 
         res.json({
@@ -844,12 +864,32 @@ const rejectApplication = async (req, res, next) => {
             });
         }
 
+        // W-11: same rules as the admin UI
+        const isPreDoctorStage = ['SUBMITTED', 'UNDER_REVIEW'].includes(application.status) && !application.assignedDoctor;
+        const isPostEvaluation = ['EVALUATION_SUBMITTED', 'DOCTOR_APPROVED', 'ASSESSMENT_COMPLETED'].includes(application.status);
+        if (!ADMIN_REJECTABLE_STATUSES.includes(application.status) || (!isPreDoctorStage && !isPostEvaluation)) {
+            return res.status(400).json({
+                success: false,
+                message: application.status === 'DOCTOR_REJECTED'
+                    ? 'This case was rejected by the doctor — use "Accept Doctor Rejection" or the override instead.'
+                    : `Cannot reject while the case is with the doctor (current status: ${application.status.replace(/_/g, ' ')}). Wait for the evaluation or reassign the doctor.`,
+            });
+        }
+
+        const rejectRemarks = typeof req.body.remarks === 'string' ? req.body.remarks.trim() : '';
+        if (!rejectRemarks) {
+            return res.status(400).json({
+                success: false,
+                message: 'Remarks are required to reject an application',
+            });
+        }
+
         application.status = 'REJECTED';
-        application.adminRemarks = req.body.remarks || 'Application rejected';
+        application.adminRemarks = rejectRemarks;
         application.reviewedBy = req.user._id;
         application._statusChangedBy = req.user._id;
         application._statusChangedByRole = req.user.role;
-        application._statusRemarks = req.body.remarks || 'Application rejected';
+        application._statusRemarks = rejectRemarks;
         await application.save();
 
         res.json({
@@ -1082,6 +1122,30 @@ const overrideAndReassign = async (req, res, next) => {
             });
         }
 
+        // W-10: archive the first doctor's evaluation and clear the old schedule, so the
+        // secondary review starts clean and screens don't show it as "completed".
+        if (application.doctorEvaluation?.submittedAt) {
+            const ev = application.doctorEvaluation;
+            application.evaluationHistory.push({
+                doctor: application.assignedDoctor,
+                disabilityType: ev.disabilityType,
+                disabilityPercentage: ev.disabilityPercentage,
+                conditionNature: ev.conditionNature,
+                reassessmentDate: ev.reassessmentDate,
+                notes: ev.notes,
+                supportingDocuments: (ev.supportingDocuments || []).map((d) => ({
+                    name: d.name, url: d.url, type: d.type, uploadedAt: d.uploadedAt,
+                })),
+                submittedAt: ev.submittedAt,
+                assessmentDate: application.assessmentDate,
+                assessmentTimeSlot: application.assessmentTimeSlot,
+                archivedAt: new Date(),
+                archivedReason: `Medical Authority override: ${remarks.trim()}`,
+            });
+        }
+        application.doctorEvaluation = undefined;
+        clearAssessmentSchedule(application);
+
         application.assignedDoctor = doctorId;
         application.isSecondaryReview = true;
         application.isOverrideApplied = true;
@@ -1283,7 +1347,90 @@ const requestReschedule = async (req, res, next) => {
     }
 };
 
+/**
+ * @desc    Admin dashboard overview: real counts per status plus the cases that need
+ *          the Medical Authority's attention (W-12 overdue assessments, W-13 approved
+ *          without a certificate, reschedule requests, doctor rejections).
+ * @route   GET /api/applications/admin/overview
+ * @access  Private (Admin)
+ */
+const getAdminOverview = async (req, res, next) => {
+    try {
+        const NO_SHOW_GRACE_MS = 24 * 60 * 60 * 1000;
+        const now = Date.now();
+        const LIST_FIELDS = 'applicantName disabilityType status assessmentDate assessmentTimeSlot assessmentStartAt assessmentEndAt rescheduleRequest updatedAt createdAt assignedDoctor';
+
+        const [statusCounts, approvedApps, scheduled, rescheduleRequests, doctorRejected, certCounts] = await Promise.all([
+            Application.aggregate([{ $group: { _id: '$status', count: { $sum: 1 } } }]),
+            Application.find({ status: 'APPROVED' }).select('_id applicantName disabilityType updatedAt').lean(),
+            Application.find({ status: 'ASSESSMENT_SCHEDULED', 'rescheduleRequest.requested': { $ne: true } })
+                .select(LIST_FIELDS).populate('assignedDoctor', 'name').lean(),
+            Application.find({ status: 'ASSESSMENT_SCHEDULED', 'rescheduleRequest.requested': true })
+                .select(LIST_FIELDS).populate('assignedDoctor', 'name').sort({ 'rescheduleRequest.requestedAt': 1 }).lean(),
+            Application.find({ status: 'DOCTOR_REJECTED' })
+                .select(LIST_FIELDS).populate('assignedDoctor', 'name').sort({ updatedAt: 1 }).lean(),
+            Certificate.aggregate([{ $group: { _id: { status: '$status', chain: '$blockchainStatus' }, count: { $sum: 1 } } }]),
+        ]);
+
+        const byStatus = Object.fromEntries(statusCounts.map((s) => [s._id, s.count]));
+        const total = Object.entries(byStatus).filter(([k]) => k !== 'DRAFT').reduce((sum, [, n]) => sum + n, 0);
+
+        // W-13: approved applications whose latest certificate is missing, pending or failed
+        const latestCerts = await Certificate.aggregate([
+            { $match: { application: { $in: approvedApps.map((a) => a._id) } } },
+            { $sort: { createdAt: -1 } },
+            { $group: { _id: '$application', blockchainStatus: { $first: '$blockchainStatus' }, status: { $first: '$status' } } },
+        ]);
+        const latestByApp = new Map(latestCerts.map((c) => [c._id.toString(), c]));
+        const awaitingCertificate = approvedApps
+            .map((a) => ({ ...a, certificate: latestByApp.get(a._id.toString()) || null }))
+            .filter((a) => !a.certificate || ['PENDING', 'FAILED', 'NONE'].includes(a.certificate.blockchainStatus))
+            .map((a) => ({
+                ...a,
+                certificateState: a.certificate ? a.certificate.blockchainStatus : 'NOT_GENERATED',
+            }));
+
+        // W-12: slot ended more than a day ago and nobody asked for a reschedule
+        const overdueAssessments = scheduled.filter((a) => {
+            const { endTs } = getAssessmentWindow(a);
+            return endTs && endTs + NO_SHOW_GRACE_MS < now;
+        });
+
+        const certs = { active: 0, revoked: 0, pending: 0, failed: 0 };
+        certCounts.forEach(({ _id, count }) => {
+            if (_id.status === 'revoked') certs.revoked += count;
+            else if (_id.chain === 'CONFIRMED') certs.active += count;
+            else if (_id.chain === 'FAILED') certs.failed += count;
+            else certs.pending += count;
+        });
+
+        res.json({
+            success: true,
+            data: {
+                stats: {
+                    total,
+                    byStatus,
+                    inProgress: IN_PROGRESS_STATUSES.reduce((sum, st) => sum + (byStatus[st] || 0), 0),
+                    newSubmissions: (byStatus.SUBMITTED || 0) + (byStatus.UNDER_REVIEW || 0),
+                    approved: byStatus.APPROVED || 0,
+                    rejected: byStatus.REJECTED || 0,
+                    certificates: certs,
+                },
+                attention: {
+                    awaitingCertificate,
+                    overdueAssessments,
+                    rescheduleRequests,
+                    doctorRejected,
+                },
+            },
+        });
+    } catch (error) {
+        next(error);
+    }
+};
+
 module.exports = {
+    getAdminOverview,
     submitApplication,
     saveDraft,
     deleteDraft,

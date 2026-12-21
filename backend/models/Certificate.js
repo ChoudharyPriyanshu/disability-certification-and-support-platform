@@ -116,10 +116,38 @@ const certificateSchema = new mongoose.Schema(
             type: Date,
             default: null,
         },
+        revocationReason: {
+            type: String,
+            default: null,
+        },
+        revokedBy: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: 'Admin',
+            default: null,
+        },
+        // B-3 / B-12: re-issue after revocation creates a NEW certificate ID with
+        // version + 1. The two records are linked both ways.
+        replaces: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: 'Certificate',
+            default: null,
+        },
+        supersededBy: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: 'Certificate',
+            default: null,
+        },
+        reissueReason: {
+            type: String,
+            default: null,
+        },
     },
     {
         timestamps: true,
     }
 );
+
+certificateSchema.index({ application: 1, createdAt: -1 });
+certificateSchema.index({ user: 1, status: 1 });
 
 module.exports = mongoose.model('Certificate', certificateSchema);

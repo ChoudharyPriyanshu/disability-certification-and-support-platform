@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const {
+    getAdminOverview,
     submitApplication,
     saveDraft,
     deleteDraft,
@@ -26,19 +27,22 @@ const { protect, authorize } = require('../middleware/auth');
 const upload = require('../middleware/upload');
 
 // PwD User routes
-router.post('/', protect, authorize('PWD_USER'), upload.array('documents', 5), submitApplication);
-router.post('/draft', protect, authorize('PWD_USER'), upload.array('documents', 5), saveDraft);
+router.post('/', protect, authorize('PWD_USER'), upload.verifiedArray('documents', 5), submitApplication);
+router.post('/draft', protect, authorize('PWD_USER'), upload.verifiedArray('documents', 5), saveDraft);
 router.delete('/:id/draft', protect, authorize('PWD_USER'), deleteDraft);
-router.post('/:id/submit-draft', protect, authorize('PWD_USER'), upload.array('documents', 5), submitDraft);
+router.post('/:id/submit-draft', protect, authorize('PWD_USER'), upload.verifiedArray('documents', 5), submitDraft);
 router.get('/my', protect, authorize('PWD_USER'), getMyApplications);
+
+// Admin overview — declared before '/:id' so "admin" is not read as an application id
+router.get('/admin/overview', protect, authorize('ADMIN'), getAdminOverview);
 
 // Shared routes (authenticated users with role checks)
 router.get('/:id', protect, getApplication);
 router.get('/:id/history', protect, getApplicationHistory);
 
 // Document upload & resubmission
-router.post('/:id/documents', protect, authorize('PWD_USER'), upload.array('documents', 5), uploadDocuments);
-router.post('/:id/resubmit-documents', protect, authorize('PWD_USER'), upload.array('documents', 5), resubmitDocuments);
+router.post('/:id/documents', protect, authorize('PWD_USER'), upload.verifiedArray('documents', 5), uploadDocuments);
+router.post('/:id/resubmit-documents', protect, authorize('PWD_USER'), upload.verifiedArray('documents', 5), resubmitDocuments);
 router.post('/:id/request-reschedule', protect, authorize('PWD_USER'), requestReschedule);
 
 // Admin routes

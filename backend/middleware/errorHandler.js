@@ -20,10 +20,17 @@ const errorHandler = (err, req, res, next) => {
             email: 'email address',
             phone: 'phone number',
             aadhaar: 'Aadhaar number',
+            aadhaarHash: 'Aadhaar number',
         };
         const label = fieldLabels[field] || field;
         message = `An account with this ${label} already exists`;
         errors = [{ field, message: `This ${label} is already registered` }];
+    }
+
+    // W-6: optimistic concurrency — someone else saved this record after it was loaded
+    if (err.name === 'VersionError') {
+        statusCode = 409;
+        message = 'This record was changed by someone else while you were working on it. Please refresh and try again.';
     }
 
     // Mongoose validation error

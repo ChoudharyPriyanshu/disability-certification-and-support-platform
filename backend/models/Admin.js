@@ -43,6 +43,9 @@ const adminSchema = new mongoose.Schema(
             default: 'ADMIN',
             immutable: true,
         },
+        // S-9: per-account lockout after repeated failed logins
+        failedLoginAttempts: { type: Number, default: 0, select: false },
+        lockUntil: { type: Date, default: null, select: false },
     },
     {
         timestamps: true,

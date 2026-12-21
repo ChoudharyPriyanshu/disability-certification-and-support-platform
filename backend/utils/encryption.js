@@ -83,4 +83,29 @@ const decrypt = (encryptedText) => {
     return Buffer.concat([decipher.update(Buffer.from(dataB64, 'base64')), decipher.final()]).toString('utf8');
 };
 
-module.exports = { encrypt, decrypt, isLegacyCiphertext, assertEncryptionConfigured };
+/**
+ * Keyed, deterministic hash of an identifier (S-8: Aadhaar uniqueness lookups).
+ * Encryption uses a random IV, so ciphertexts can't be compared — this HMAC can.
+ * Key: IDENTIFIER_HMAC_KEY if set (64 hex chars), otherwise derived from ENCRYPTION_KEY
+ * with HKDF. Set IDENTIFIER_HMAC_KEY before ever rotating ENCRYPTION_KEY, or the
+ * stored hashes stop matching.
+ */
+let cachedHmacKey = null;
+const getHmacKey = () => {
+    if (cachedHmacKey) return cachedHmacKey;
+    const explicit = (process.env.IDENTIFIER_HMAC_KEY || '').trim();
+    if (explicit) {
+        if (!/^[0-9a-fA-F]{64}$/.test(explicit)) throw new Error('IDENTIFIER_HMAC_KEY must be 64 hex characters');
+        cachedHmacKey = Buffer.from(explicit, 'hex');
+    } else {
+        cachedHmacKey = Buffer.from(crypto.hkdfSync('sha256', getKey(), Buffer.alloc(0), Buffer.from('saksham-identifier-hmac-v1'), 32));
+    }
+    return cachedHmacKey;
+};
+
+const hashIdentifier = (value) => {
+    if (!value) return undefined;
+    return crypto.createHmac('sha256', getHmacKey()).update(String(value).trim()).digest('hex');
+};
+
+module.exports = { encrypt, decrypt, isLegacyCiphertext, assertEncryptionConfigured, hashIdentifier };

@@ -9,7 +9,8 @@
     "seed": "node services/seedData.js",
     "create-admin": "node services/createAdmin.js",
     "reencrypt": "node services/reencryptData.js",
-    "create-keystore": "node services/createKeystore.js"
+    "create-keystore": "node services/createKeystore.js",
+    "migrate": "node services/migrateData.js"
   },
   "keywords": [],
   "author": "",

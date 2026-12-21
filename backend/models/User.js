@@ -36,6 +36,24 @@ const userSchema = new mongoose.Schema(
             trim: true,
             select: false, // Never return by default — sensitive data
         },
+        // S-8: HMAC of the Aadhaar number — enforces one account per Aadhaar
+        aadhaarHash: {
+            type: String,
+            unique: true,
+            sparse: true,
+            select: false,
+        },
+        // S-9: per-account lockout after repeated failed logins
+        failedLoginAttempts: {
+            type: Number,
+            default: 0,
+            select: false,
+        },
+        lockUntil: {
+            type: Date,
+            default: null,
+            select: false,
+        },
         address: {
             type: String,
             trim: true,

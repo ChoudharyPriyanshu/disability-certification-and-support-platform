@@ -8,6 +8,7 @@ const {
     downloadCertificate,
     verifyCertificate,
     getAllCertificates,
+    getCertificatesForApplication,
 } = require('../controllers/certificateController');
 const { protect, authorize } = require('../middleware/auth');
 
@@ -35,6 +36,7 @@ router.get('/:id/download', protect, downloadCertificate);
 // Admin / Medical Authority routes
 router.post('/generate/:applicationId', protect, authorize('ADMIN'), generateCertificate);
 router.put('/:id/revoke', protect, authorize('ADMIN'), revokeCertificate);
+router.get('/application/:applicationId', protect, authorize('ADMIN'), getCertificatesForApplication);
 router.get('/', protect, authorize('ADMIN'), getAllCertificates);
 
 module.exports = router;

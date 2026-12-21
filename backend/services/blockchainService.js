@@ -428,7 +428,49 @@ const revokeCertificateOnChain = async (certificateId, contractAddress) => {
     };
 };
 
+/**
+ * B-14 / O-3: lightweight health probe for /api/health and the admin banner.
+ * Never throws. `lowBalance` is true when the wallet covers fewer than
+ * LOW_BALANCE_ISSUANCES issuances at the current gas price.
+ */
+const LOW_BALANCE_ISSUANCES = parseInt(process.env.LOW_BALANCE_ISSUANCES || '20', 10);
+const getHealth = async () => {
+    const withTimeout = (p, ms) => Promise.race([
+        p,
+        new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), ms)),
+    ]);
+    try {
+        const provider = getProvider();
+        const [blockNumber, feeData] = await withTimeout(Promise.all([provider.getBlockNumber(), provider.getFeeData()]), 5000);
+        let wallet = null;
+        let balance = null;
+        try {
+            ({ wallet } = await getIssuerSigner());
+            balance = await withTimeout(provider.getBalance(wallet.address), 5000);
+        } catch (err) {
+            return { status: 'degraded', reachable: true, blockNumber, error: `Issuer wallet unavailable: ${err.message}` };
+        }
+        const gasPrice = feeData.maxFeePerGas || feeData.gasPrice || ethers.parseUnits('30', 'gwei');
+        const perIssuance = gasPrice * 250000n;
+        const issuancesLeft = perIssuance > 0n ? Number(balance / perIssuance) : null;
+        const lowBalance = issuancesLeft !== null && issuancesLeft < LOW_BALANCE_ISSUANCES;
+        return {
+            status: lowBalance ? 'degraded' : 'ok',
+            reachable: true,
+            network: getNetworkLabel(),
+            blockNumber,
+            walletAddress: wallet.address,
+            balance: ethers.formatEther(balance),
+            issuancesLeft,
+            lowBalance,
+        };
+    } catch (err) {
+        return { status: 'down', reachable: false, error: err.message };
+    }
+};
+
 module.exports = {
+    getHealth,
     getProvider,
     getReadContract,
     getContractInstance,

@@ -150,9 +150,14 @@ const generateCertificatePDF = async (certificateData) => {
         ? new Date(certificateData.validUntil).toLocaleDateString('en-IN')
         : 'Lifetime');
 
-    // ---------- Certificate Hash ----------
+    // ---------- How to verify (B-8) ----------
+    // A PDF cannot contain its own hash, so instead of a placeholder we print how to
+    // check the certificate: the verify URL (also in the QR code) and the PDF upload check.
+    const frontendPublicUrl = process.env.FRONTEND_PUBLIC_URL || process.env.FRONTEND_URL || 'http://localhost:5173';
+    const verificationUrl = `${frontendPublicUrl}/verify/${certificateData.certificateNumber}`;
+
     yPos -= 20;
-    page.drawText('Verification Hash:', {
+    page.drawText('Verify this certificate:', {
         x: 60,
         y: yPos,
         size: 8,
@@ -160,7 +165,15 @@ const generateCertificatePDF = async (certificateData) => {
         color: mutedText,
     });
     yPos -= 14;
-    page.drawText(certificateData.certificateHash || '', {
+    page.drawText(verificationUrl, {
+        x: 60,
+        y: yPos,
+        size: 7,
+        font: font,
+        color: mutedText,
+    });
+    yPos -= 12;
+    page.drawText('Scan the QR code, or upload this PDF on the verify page to confirm it has not been altered.', {
         x: 60,
         y: yPos,
         size: 7,
@@ -169,8 +182,6 @@ const generateCertificatePDF = async (certificateData) => {
     });
 
     // ---------- QR Code ----------
-    const frontendPublicUrl = process.env.FRONTEND_PUBLIC_URL || process.env.FRONTEND_URL || 'http://localhost:5173';
-    const verificationUrl = `${frontendPublicUrl}/verify/${certificateData.certificateNumber}`;
     const qrCodeDataUrl = await QRCode.toDataURL(verificationUrl, {
         width: 120,
         margin: 1,

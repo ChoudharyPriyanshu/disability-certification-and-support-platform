@@ -4,7 +4,11 @@ const Admin = require('../models/Admin');
 const Doctor = require('../models/Doctor');
 const Application = require('../models/Application');
 const generateToken = require('../utils/generateToken');
-const { encrypt } = require('../utils/encryption');
+const { encrypt, hashIdentifier } = require('../utils/encryption');
+
+// S-9: lock an account for LOCK_MINUTES after MAX_FAILED_LOGINS consecutive failures
+const MAX_FAILED_LOGINS = 5;
+const LOCK_MINUTES = 15;
 const { sanitize } = require('../middleware/validateRegistration');
 const { sendDoctorOnboardingEmail } = require('../services/emailService');
 
@@ -56,6 +60,17 @@ const registerUser = async (req, res, next) => {
             }
         }
 
+        // S-8: one account per Aadhaar, checked via a keyed hash (the ciphertext is
+        // randomised, so it can't be compared)
+        const aadhaarHash = aadhaar ? hashIdentifier(aadhaar) : undefined;
+        if (aadhaarHash && await User.exists({ aadhaarHash })) {
+            return res.status(409).json({
+                success: false,
+                message: 'An account with this Aadhaar number already exists',
+                errors: [{ field: 'aadhaar', message: 'This Aadhaar number is already registered' }],
+            });
+        }
+
         // Encrypt Aadhaar — never store raw
         const encryptedAadhaar = aadhaar ? encrypt(aadhaar.trim()) : undefined;
 
@@ -65,6 +80,7 @@ const registerUser = async (req, res, next) => {
             password, // Hashed by pre-save hook — never log raw
             phone: cleanPhone,
             aadhaar: encryptedAadhaar,
+            aadhaarHash,
             address: cleanAddress,
             dateOfBirth,
             gender,
@@ -243,21 +259,23 @@ const loginUser = async (req, res, next) => {
 
         let user;
         let userRole;
+        let Model;
 
         // Look up user in the appropriate collection
         switch (role) {
             case 'ADMIN':
-                user = await Admin.findOne({ email }).select('+password');
+                Model = Admin;
                 userRole = 'ADMIN';
                 break;
             case 'DOCTOR':
-                user = await Doctor.findOne({ email }).select('+password');
+                Model = Doctor;
                 userRole = 'DOCTOR';
                 break;
             default:
-                user = await User.findOne({ email }).select('+password');
+                Model = User;
                 userRole = 'PWD_USER';
         }
+        user = await Model.findOne({ email }).select('+password +failedLoginAttempts +lockUntil');
 
         if (!user) {
             return res.status(401).json({
@@ -273,12 +291,37 @@ const loginUser = async (req, res, next) => {
             });
         }
 
+        if (user.lockUntil && user.lockUntil > new Date()) {
+            const minutes = Math.ceil((user.lockUntil - Date.now()) / 60000);
+            return res.status(423).json({
+                success: false,
+                message: `Too many failed login attempts. This account is locked — try again in ${minutes} minute${minutes === 1 ? '' : 's'}.`,
+            });
+        }
+
         const isMatch = await user.matchPassword(password);
         if (!isMatch) {
+            // updateOne: atomic and skips the password-hashing save hook
+            const attempts = (user.lockUntil && user.lockUntil <= new Date() ? 0 : (user.failedLoginAttempts || 0)) + 1;
+            const update = attempts >= MAX_FAILED_LOGINS
+                ? { failedLoginAttempts: 0, lockUntil: new Date(Date.now() + LOCK_MINUTES * 60 * 1000) }
+                : { failedLoginAttempts: attempts, lockUntil: null };
+            await Model.updateOne({ _id: user._id }, { $set: update });
+
+            if (update.lockUntil) {
+                return res.status(423).json({
+                    success: false,
+                    message: `Too many failed login attempts. This account is locked for ${LOCK_MINUTES} minutes.`,
+                });
+            }
             return res.status(401).json({
                 success: false,
                 message: 'Invalid email or password',
             });
+        }
+
+        if (user.failedLoginAttempts || user.lockUntil) {
+            await Model.updateOne({ _id: user._id }, { $set: { failedLoginAttempts: 0, lockUntil: null } });
         }
 
         const token = generateToken(user._id, userRole);
@@ -336,12 +379,35 @@ const updateProfile = async (req, res, next) => {
     try {
         const { name, phone, address, dateOfBirth, gender } = req.body;
         const updateData = {};
+        const fail = (field, message) => res.status(400).json({ success: false, message, errors: [{ field, message }] });
 
-        if (name) updateData.name = name;
-        if (phone) updateData.phone = phone;
-        if (address) updateData.address = address;
-        if (dateOfBirth) updateData.dateOfBirth = dateOfBirth;
-        if (gender) updateData.gender = gender;
+        // S-10: same rules and XSS sanitiser as registration
+        if (name !== undefined && name !== '') {
+            const cleanName = sanitize(String(name).replace(/\s+/g, ' ').trim());
+            if (cleanName.length < 2 || cleanName.length > 100 || !/^[a-zA-Z\s'.,-]+$/.test(cleanName)) {
+                return fail('name', 'Name must be 2–100 letters (spaces, apostrophes, dots, commas and hyphens allowed)');
+            }
+            updateData.name = cleanName;
+        }
+        if (phone !== undefined && phone !== '') {
+            const cleanPhone = String(phone).trim();
+            if (!/^[6-9]\d{9}$/.test(cleanPhone)) return fail('phone', 'Phone must be exactly 10 digits starting with 6-9');
+            updateData.phone = cleanPhone;
+        }
+        if (address !== undefined && address !== '') {
+            const cleanAddress = sanitize(String(address).trim());
+            if (cleanAddress.length < 10 || cleanAddress.length > 500) return fail('address', 'Address must be between 10 and 500 characters');
+            updateData.address = cleanAddress;
+        }
+        if (dateOfBirth) {
+            const dob = new Date(dateOfBirth);
+            if (isNaN(dob.getTime()) || dob > new Date()) return fail('dateOfBirth', 'Invalid date of birth');
+            updateData.dateOfBirth = dob;
+        }
+        if (gender) {
+            if (!['Male', 'Female', 'Other', 'Prefer not to say'].includes(gender)) return fail('gender', 'Invalid gender selection');
+            updateData.gender = gender;
+        }
 
         let Model;
         switch (req.user.role) {

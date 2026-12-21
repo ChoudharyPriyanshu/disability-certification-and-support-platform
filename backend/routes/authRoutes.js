@@ -35,10 +35,12 @@ const registerLimiter = rateLimit({
     },
 });
 
-// Rate limiter for login — max 10 attempts per IP per 15 minutes
+// Rate limiter for login — max 10 attempts per IP per 15 minutes (S-9).
+// Per-account lockout (5 failures → 15 min) is enforced in loginUser.
 const loginLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
-    max: 100,
+    max: 10,
+    skipSuccessfulRequests: true,
     standardHeaders: true,
     legacyHeaders: false,
     message: {

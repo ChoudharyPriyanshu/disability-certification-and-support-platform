@@ -1,5 +1,15 @@
 const Application = require('../models/Application');
-const { getAssessmentWindow } = require('../utils/assessmentWindow');
+const { getAssessmentWindow, clearAssessmentSchedule } = require('../utils/assessmentWindow');
+
+// W-8: the statuses each doctor decision may be taken from
+const DECISION_SOURCE_STATUSES = {
+    APPROVE: ['DOCTOR_ASSIGNED', 'SECONDARY_REVIEW'],
+    REQUEST_DOCUMENTS: ['DOCTOR_ASSIGNED', 'SECONDARY_REVIEW', 'ASSESSMENT_SCHEDULED'],
+    FINAL_REJECT: ['DOCTOR_ASSIGNED', 'SECONDARY_REVIEW', 'ASSESSMENT_SCHEDULED'],
+};
+
+// B-11: furthest re-assessment date a doctor may set for a temporary condition
+const MAX_REASSESSMENT_YEARS = 5;
 
 /**
  * @desc    Get doctor's assigned cases
@@ -63,7 +73,7 @@ const getCaseDetail = async (req, res, next) => {
  */
 const submitEvaluation = async (req, res, next) => {
     try {
-        const { disabilityType, disabilityPercentage, notes } = req.body;
+        const { disabilityType, disabilityPercentage, notes, conditionNature, reassessmentDate } = req.body;
 
         const application = await Application.findById(req.params.id);
 
@@ -82,15 +92,19 @@ const submitEvaluation = async (req, res, next) => {
             });
         }
 
-        if (!['ASSESSMENT_SCHEDULED', 'EVALUATION_SUBMITTED', 'ASSESSMENT_COMPLETED', 'DOCTOR_APPROVED'].includes(application.status) && !application.assessmentDate) {
+        // W-9: require the right status AND approved documents AND a schedule. A stale
+        // assessmentDate from an earlier round must not unlock evaluation on its own.
+        if (!['ASSESSMENT_SCHEDULED', 'EVALUATION_SUBMITTED'].includes(application.status)
+            || !application.documentsApprovedByDoctor
+            || !application.assessmentDate) {
             return res.status(400).json({
                 success: false,
-                message: `Cannot submit evaluation — physical assessment must be scheduled first by the Medical Authority (Current status: ${application.status})`,
+                message: `Cannot submit evaluation — the documents must be approved and the physical assessment scheduled by the Medical Authority first (Current status: ${application.status})`,
             });
         }
 
         // Check if scheduled physical assessment date/time is currently active (not future and not past end time)
-        if (application.assessmentDate) {
+        {
             const { startTs, endTs } = getAssessmentWindow(application);
             const formattedDate = new Date(application.assessmentDate).toLocaleDateString('en-IN');
             const timeSlot = application.assessmentTimeSlot || new Date(application.assessmentDate).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
@@ -110,11 +124,29 @@ const submitEvaluation = async (req, res, next) => {
             }
         }
 
-        if (!disabilityPercentage || disabilityPercentage < 0 || disabilityPercentage > 100) {
+        // W-7: 0% is a legitimate finding — validate presence and range, not truthiness.
+        // Whole numbers only: the on-chain registry stores the percentage as uint8.
+        const percentage = disabilityPercentage === '' || disabilityPercentage == null ? NaN : Number(disabilityPercentage);
+        if (!Number.isInteger(percentage) || percentage < 0 || percentage > 100) {
             return res.status(400).json({
                 success: false,
-                message: 'Disability percentage must be between 0 and 100',
+                message: 'Disability percentage must be a whole number between 0 and 100',
             });
+        }
+
+        // B-11: permanent vs temporary condition
+        const nature = conditionNature === 'TEMPORARY' ? 'TEMPORARY' : 'PERMANENT';
+        let reassessAt;
+        if (nature === 'TEMPORARY') {
+            reassessAt = reassessmentDate ? new Date(reassessmentDate) : null;
+            const maxDate = new Date();
+            maxDate.setFullYear(maxDate.getFullYear() + MAX_REASSESSMENT_YEARS);
+            if (!reassessAt || isNaN(reassessAt.getTime()) || reassessAt <= new Date() || reassessAt > maxDate) {
+                return res.status(400).json({
+                    success: false,
+                    message: `For a temporary condition, set a re-assessment date in the future (at most ${MAX_REASSESSMENT_YEARS} years ahead)`,
+                });
+            }
         }
 
         // Handle supporting documents if any
@@ -140,8 +172,10 @@ const submitEvaluation = async (req, res, next) => {
 
         application.doctorEvaluation = {
             disabilityType: disabilityType || application.disabilityType,
-            disabilityPercentage,
+            disabilityPercentage: percentage,
             notes,
+            conditionNature: nature,
+            reassessmentDate: reassessAt,
             supportingDocuments,
             submittedAt: new Date(),
         };
@@ -149,7 +183,7 @@ const submitEvaluation = async (req, res, next) => {
         application.status = 'EVALUATION_SUBMITTED';
         application._statusChangedBy = req.user._id;
         application._statusChangedByRole = 'DOCTOR';
-        application._statusRemarks = `Doctor evaluation submitted: ${disabilityPercentage}% ${disabilityType || application.disabilityType}`;
+        application._statusRemarks = `Doctor evaluation submitted: ${percentage}% ${disabilityType || application.disabilityType} (${nature === 'TEMPORARY' ? `temporary, re-assess by ${reassessAt.toLocaleDateString('en-IN')}` : 'permanent'})`;
         await application.save();
 
         res.json({
@@ -259,6 +293,15 @@ const submitDoctorDecision = async (req, res, next) => {
             });
         }
 
+        // W-8: e.g. no rejecting or requesting documents after the evaluation is in,
+        // and no second rejection while already DOCTOR_REJECTED
+        if (!DECISION_SOURCE_STATUSES[decision].includes(application.status)) {
+            return res.status(400).json({
+                success: false,
+                message: `This decision is not allowed in the current status (${application.status.replace(/_/g, ' ')})`,
+            });
+        }
+
         if (decision === 'REQUEST_DOCUMENTS') {
             if (!remarks || !remarks.trim()) {
                 return res.status(400).json({
@@ -287,6 +330,8 @@ const submitDoctorDecision = async (req, res, next) => {
             application.previousStatus = application.status;
             application.revisionCount = newRevNum;
             application.documentsApprovedByDoctor = false;
+            // Any existing slot is void: the case must be re-approved and re-scheduled
+            clearAssessmentSchedule(application);
             application.status = 'DOCUMENTS_REQUESTED';
             application._statusChangedBy = req.user._id;
             application._statusChangedByRole = 'DOCTOR';

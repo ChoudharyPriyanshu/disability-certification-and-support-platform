@@ -6,6 +6,7 @@ const Admin = require('../models/Admin');
 const Doctor = require('../models/Doctor');
 const generateCertificatePDF = require('../utils/generateCertificate');
 const blockchainService = require('../services/blockchainService');
+const { notifyCertificateEvent, notifySafely } = require('../services/notificationService');
 const { resolveUploadPath } = require('../utils/uploadPaths');
 
 // A generation lock older than this is considered abandoned (e.g. server crashed mid-way)
@@ -47,6 +48,18 @@ const releaseGenerationLock = (applicationId) => Application.updateOne(
 ).catch((err) => console.error(`[CertificateController] Failed to release generation lock for ${applicationId}:`, err.message));
 
 // ───────────────────────── PDF building ─────────────────────────
+/**
+ * B-11: certificates for temporary / progressive conditions expire on the
+ * re-assessment date the doctor set; permanent conditions are lifetime (null).
+ */
+const getValidUntil = (application) => {
+    const evaluation = application.doctorEvaluation || {};
+    if (evaluation.conditionNature === 'TEMPORARY' && evaluation.reassessmentDate) {
+        return new Date(evaluation.reassessmentDate);
+    }
+    return null;
+};
+
 const buildCertificatePdf = async ({ application, certificateNumber, issuedByName, issuedDate }) => {
     const certificateData = {
         certificateNumber,
@@ -56,13 +69,11 @@ const buildCertificatePdf = async ({ application, certificateNumber, issuedByNam
         gender: application.gender || application.applicant.gender,
         address: application.address || application.applicant.address,
         disabilityType: application.doctorEvaluation?.disabilityType || application.disabilityType,
-        disabilityPercentage: application.doctorEvaluation?.disabilityPercentage || 0,
+        disabilityPercentage: application.doctorEvaluation?.disabilityPercentage ?? 0,
         doctorName: application.assignedDoctor?.name,
         issuedByName,
         issuedDate,
-        validUntil: null,
-        // A file cannot contain its own hash; the real hash is stored in the DB and on-chain
-        certificateHash: `PENDING-SHA256-${certificateNumber}`,
+        validUntil: getValidUntil(application),
     };
 
     const pdfResult = await generateCertificatePDF(certificateData);
@@ -96,6 +107,14 @@ const markConfirmed = async (cert, { transactionHash, contractAddress, blockNumb
     cert.isVerified = true;
     cert.blockchainError = null;
     await cert.save();
+
+    // Re-issue: link the revoked predecessor to this certificate
+    if (cert.replaces) {
+        await Certificate.updateOne({ _id: cert.replaces }, { $set: { supersededBy: cert._id } })
+            .catch((err) => console.error(`[CertificateController] Could not link ${cert.replaces} → ${cert._id}:`, err.message));
+    }
+
+    notifySafely(() => notifyCertificateEvent(cert, 'ISSUED'), `Certificate issued email (${cert.certificateNumber})`);
     return cert;
 };
 
@@ -296,23 +315,51 @@ const generateCertificate = async (req, res, next) => {
 
         const existingCert = await Certificate.findOne({ application: application._id }).sort({ createdAt: -1 });
 
+        // B-3: a revoked certificate can be re-issued as a NEW certificate ID with
+        // version + 1, linked to the old one. The revoked record stays untouched
+        // (status 'revoked', chain status Revoked) so verification of it still says REVOKED.
+        let reissue = null;
         if (existingCert) {
             if (existingCert.status === 'revoked' || existingCert.blockchainStatus === 'REVOKED') {
-                return res.status(400).json({
-                    success: false,
-                    message: 'The certificate for this application has been revoked. Re-issuance is not supported yet.',
-                    data: existingCert,
-                });
-            }
-            if (existingCert.blockchainStatus === 'CONFIRMED') {
+                const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
+                if (!reason) {
+                    return res.status(400).json({
+                        success: false,
+                        message: 'The certificate for this application was revoked. Provide a reason to re-issue a corrected certificate.',
+                        data: existingCert,
+                    });
+                }
+                reissue = {
+                    replaces: existingCert._id,
+                    version: (existingCert.certificateVersion || 1) + 1,
+                    reason: reason.slice(0, 500),
+                };
+            } else if (existingCert.blockchainStatus === 'CONFIRMED') {
                 return res.status(400).json({
                     success: false,
                     message: 'Certificate already generated and confirmed on blockchain',
                     data: existingCert,
                 });
+            } else {
+                // PENDING / FAILED / legacy NONE → resume rather than mint a new certificate ID
+                return await resumeIssuance(existingCert, application, res);
             }
-            // PENDING / FAILED / legacy NONE → resume rather than mint a new certificate ID
-            return await resumeIssuance(existingCert, application, res);
+        }
+
+        // One valid certificate per person: refuse if the applicant already holds an
+        // active certificate from a different application.
+        const applicantId = application.applicant._id || application.applicant;
+        const otherActive = await Certificate.findOne({
+            user: applicantId,
+            application: { $ne: application._id },
+            status: 'active',
+            blockchainStatus: { $in: ['CONFIRMED', 'PENDING'] },
+        }).select('certificateNumber');
+        if (otherActive) {
+            return res.status(409).json({
+                success: false,
+                message: `The applicant already holds an active certificate (${otherActive.certificateNumber}). Revoke it before issuing another.`,
+            });
         }
 
         // Fresh issuance — fail fast on gas before creating anything
@@ -347,7 +394,7 @@ const generateCertificate = async (req, res, next) => {
                 disabilityPercentage: certificateData.disabilityPercentage,
                 issuedBy: req.user._id,
                 issuedDate,
-                validUntil: null,
+                validUntil: certificateData.validUntil,
                 qrCodeData: pdfResult.qrCodeData,
                 pdfUrl: pdfResult.pdfUrl,
                 certificateHash: pdfHash,
@@ -356,7 +403,9 @@ const generateCertificate = async (req, res, next) => {
                 blockchainStatus: 'PENDING',
                 contractAddress: process.env.CONTRACT_ADDRESS,
                 blockchainNetwork: blockchainService.getNetworkLabel(),
-                certificateVersion: 1,
+                certificateVersion: reissue ? reissue.version : 1,
+                replaces: reissue ? reissue.replaces : null,
+                reissueReason: reissue ? reissue.reason : null,
                 isVerified: false,
                 onChainMeta: {
                     authorityId: req.user._id.toString(),
@@ -413,32 +462,85 @@ const revokeCertificate = async (req, res, next) => {
             });
         }
 
-        console.log(`[CertificateController] Revoking certificate ${certificate.certificateNumber} on-chain...`);
-
-        let txResult;
-        try {
-            // Revoke on the contract the certificate was actually issued on
-            txResult = await blockchainService.revokeCertificateOnChain(certificate.certificateNumber, certificate.contractAddress);
-        } catch (chainErr) {
-            console.error(`[CertificateController] On-chain revocation failed for ${certificate.certificateNumber}:`, chainErr.message);
-            return res.status(502).json({
+        const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
+        if (!reason) {
+            return res.status(400).json({
                 success: false,
-                message: `Blockchain revocation failed: ${chainErr.message}`,
+                message: 'A reason is required to revoke a certificate',
             });
         }
 
-        // Update MongoDB status (preserve records, do NOT delete!)
+        // B-6: look at the chain first. If an earlier attempt revoked it on-chain but the
+        // DB write failed, this call only needs to bring the registry back in sync.
+        const chainState = await blockchainService.getOnChainState(certificate.certificateNumber, certificate.contractAddress);
+        if (!chainState.available) {
+            return res.status(503).json({
+                success: false,
+                message: 'Blockchain is currently unreachable. Please retry the revocation shortly.',
+            });
+        }
+        if (!chainState.exists) {
+            return res.status(409).json({
+                success: false,
+                message: 'This certificate was not found on-chain. Manual review required before it can be revoked.',
+            });
+        }
+
+        let txResult = null;
+        const alreadyRevokedOnChain = chainState.data?.status === 'Revoked';
+
+        if (!alreadyRevokedOnChain) {
+            console.log(`[CertificateController] Revoking certificate ${certificate.certificateNumber} on-chain...`);
+            try {
+                // Revoke on the contract the certificate was actually issued on
+                txResult = await blockchainService.revokeCertificateOnChain(certificate.certificateNumber, certificate.contractAddress);
+            } catch (chainErr) {
+                console.error(`[CertificateController] On-chain revocation failed for ${certificate.certificateNumber}:`, chainErr.message);
+                return res.status(502).json({
+                    success: false,
+                    message: `Blockchain revocation failed: ${chainErr.message}`,
+                });
+            }
+        } else {
+            console.warn(`[CertificateController] ${certificate.certificateNumber} is already revoked on-chain — syncing registry only`);
+        }
+
+        // Update MongoDB status (preserve records, do NOT delete!). Retried, because the
+        // chain is already revoked at this point and the DB must follow it.
         certificate.status = 'revoked';
         certificate.blockchainStatus = 'REVOKED';
-        certificate.revocationTxHash = txResult.transactionHash;
-        certificate.revokedAt = new Date();
-        await certificate.save();
+        if (txResult) certificate.revocationTxHash = txResult.transactionHash;
+        certificate.revokedAt = certificate.revokedAt || new Date();
+        certificate.revocationReason = reason.slice(0, 500);
+        certificate.revokedBy = req.user._id;
 
-        console.log(`[CertificateController] 🎉 Certificate ${certificate.certificateNumber} successfully revoked! Tx: ${txResult.transactionHash}`);
+        let saved = false;
+        let lastError = null;
+        for (let attempt = 1; attempt <= 3 && !saved; attempt++) {
+            try {
+                await certificate.save();
+                saved = true;
+            } catch (dbErr) {
+                lastError = dbErr;
+                console.error(`[CertificateController] DB update after revocation failed (attempt ${attempt}/3):`, dbErr.message);
+                await new Promise((r) => setTimeout(r, 500 * attempt));
+            }
+        }
+        if (!saved) {
+            return res.status(500).json({
+                success: false,
+                message: `The certificate is revoked on the blockchain, but the registry could not be updated (${lastError?.message}). Click Revoke again to sync it.`,
+            });
+        }
+
+        console.log(`[CertificateController] 🎉 Certificate ${certificate.certificateNumber} revoked. Tx: ${certificate.revocationTxHash || '(synced from chain)'}`);
+        notifySafely(() => notifyCertificateEvent(certificate, 'REVOKED'), `Certificate revoked email (${certificate.certificateNumber})`);
 
         return res.json({
             success: true,
-            message: 'Certificate successfully revoked on blockchain and registry',
+            message: alreadyRevokedOnChain
+                ? 'Certificate was already revoked on the blockchain — registry status synced'
+                : 'Certificate successfully revoked on blockchain and registry',
             data: certificate,
         });
     } catch (error) {
@@ -613,15 +715,19 @@ const verifyCertificate = async (req, res) => {
             const chainHash = String(onChainCert.certificateHash || '').trim().toLowerCase();
             const pdfHash = String(freshPdfHash || '').trim().toLowerCase();
 
-            if (dbHash !== chainHash) {
+            // B-9: revocation is decided first. A revoked certificate is invalid whatever
+            // state its stored PDF is in, and "REVOKED" is the useful answer for a verifier.
+            if (onChainCert.status === 'Revoked' || certificate.status === 'revoked') {
+                verificationStatus = 'REVOKED';
+                statusReason = certificate.supersededBy
+                    ? 'This certificate has been revoked and replaced by a newer version. Ask the holder for the current certificate.'
+                    : 'Certificate has been officially revoked by the Medical Authority.';
+            } else if (dbHash !== chainHash) {
                 verificationStatus = 'HASH_MISMATCH';
                 statusReason = 'Database hash does not match the immutable on-chain certificate hash.';
             } else if (pdfReadError || !freshPdfHash || pdfHash !== chainHash) {
                 verificationStatus = 'TAMPERED';
                 statusReason = 'Certificate PDF content has been modified or corrupted.';
-            } else if (onChainCert.status === 'Revoked' || certificate.status === 'revoked') {
-                verificationStatus = 'REVOKED';
-                statusReason = 'Certificate has been officially revoked by the Medical Authority.';
             } else if (onChainCert.status === 'Active' && certificate.status === 'active') {
                 verificationStatus = 'VERIFIED';
                 statusReason = byHash
@@ -653,6 +759,9 @@ const verifyCertificate = async (req, res) => {
             contractAddress: certificate.contractAddress || process.env.CONTRACT_ADDRESS,
             blockchainNetwork: certificate.blockchainNetwork || 'polygon-amoy',
             version: certificate.certificateVersion || 1,
+            validUntil: certificate.validUntil || null,
+            revokedAt: certificate.status === 'revoked' ? certificate.revokedAt : null,
+            isSuperseded: Boolean(certificate.supersededBy),
         });
     } catch (error) {
         console.error('[VerifyCertificate] Unexpected error during verification:', error);
@@ -686,9 +795,33 @@ const getAllCertificates = async (req, res, next) => {
     }
 };
 
+/**
+ * @desc    All certificate records of one application, newest first (includes revoked
+ *          predecessors and PENDING/FAILED attempts) — drives the admin issue/re-issue panel
+ * @route   GET /api/certificates/application/:applicationId
+ * @access  Private (Admin)
+ */
+const getCertificatesForApplication = async (req, res, next) => {
+    try {
+        const certificates = await Certificate.find({ application: req.params.applicationId })
+            .populate('issuedBy', 'name institution')
+            .populate('revokedBy', 'name')
+            .sort({ createdAt: -1 });
+
+        res.json({
+            success: true,
+            count: certificates.length,
+            data: certificates,
+        });
+    } catch (error) {
+        next(error);
+    }
+};
+
 module.exports = {
     generateCertificate,
     revokeCertificate,
+    getCertificatesForApplication,
     getMyCertificates,
     downloadCertificate,
     verifyCertificate,

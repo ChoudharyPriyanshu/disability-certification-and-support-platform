@@ -9,6 +9,8 @@ require('dotenv').config();
 const cookieParser = require('cookie-parser');
 const { errorHandler } = require('./middleware/errorHandler');
 const csrfProtection = require('./middleware/csrf');
+const blockchainService = require('./services/blockchainService');
+const { protect, authorize } = require('./middleware/auth');
 
 // Route imports (imports)
 const authRoutes = require('./routes/authRoutes');
@@ -59,9 +61,26 @@ app.use('/api/products', productRoutes);
 app.use('/api/orders', orderRoutes);
 app.use('/api/files', fileRoutes);
 
-// Health check
-app.get('/api/health', (req, res) => {
-    res.json({ status: 'ok', timestamp: new Date().toISOString() });
+// Health check — public part is minimal; admins also get blockchain details (B-14)
+app.get('/api/health', async (req, res) => {
+    const chain = await blockchainService.getHealth();
+    res.json({
+        status: mongoose.connection.readyState === 1 && chain.reachable ? 'ok' : 'degraded',
+        database: mongoose.connection.readyState === 1 ? 'up' : 'down',
+        blockchain: chain.status,
+        timestamp: new Date().toISOString(),
+    });
+});
+app.get('/api/health/details', protect, authorize('ADMIN'), async (req, res) => {
+    const chain = await blockchainService.getHealth();
+    res.json({
+        success: true,
+        data: {
+            database: mongoose.connection.readyState === 1 ? 'up' : 'down',
+            blockchain: chain,
+            timestamp: new Date().toISOString(),
+        },
+    });
 });
 
 // --------------- Error Handler ---------------
@@ -70,7 +89,6 @@ app.use(errorHandler);
 // --------------- Database & Server ---------------
 const PORT = process.env.PORT || 5000;
 
-const blockchainService = require('./services/blockchainService');
 const { assertEncryptionConfigured } = require('./utils/encryption');
 
 // Fail fast: never run with a missing/weak field-encryption key (no built-in fallback)

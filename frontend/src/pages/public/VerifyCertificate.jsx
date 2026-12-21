@@ -307,7 +307,9 @@ const VerifyCertificate = () => {
                                                 { label: 'Issue Date', value: (result.issueDate || result.data?.issuedDate) ? new Date(result.issueDate || result.data?.issuedDate).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' }) : '—' },
                                                 { label: 'Issuing Authority', value: result.issuingAuthority || result.data?.institution || result.data?.issuedBy },
                                                 { label: 'Assessing Doctor', value: result.assessingDoctor || result.data?.doctorName || 'Medical Officer' },
-                                                { label: 'Certificate Version', value: result.version || result.data?.certificateVersion || 1 },
+                                                { label: 'Valid Until', value: result.validUntil ? new Date(result.validUntil).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' }) : 'Lifetime' },
+                                                ...(result.revokedAt ? [{ label: 'Revoked On', value: new Date(result.revokedAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' }) }] : []),
+                                                { label: 'Certificate Version', value: `${result.version || result.data?.certificateVersion || 1}${result.isSuperseded ? ' (replaced by a newer version)' : ''}` },
                                                 { label: 'Blockchain Network', value: result.blockchainNetwork || result.data?.blockchainNetwork || 'Polygon Amoy Testnet' },
                                                 { label: 'On-Chain Status', value: result.blockchainStatus || result.data?.blockchainStatus || 'CONFIRMED' },
                                             ].map(({ label, value }) => (

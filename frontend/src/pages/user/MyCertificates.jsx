@@ -38,8 +38,17 @@ const MyCertificates = () => {
                             transition={{ delay: i * 0.08 }}
                             className="certificate-container"
                         >
+                            {cert.status === 'revoked' && (
+                                <div className="alert alert-danger" style={{ marginBottom: '20px', fontSize: '13px' }}>
+                                    <strong>Revoked{cert.revokedAt ? ` on ${new Date(cert.revokedAt).toLocaleDateString('en-IN')}` : ''}.</strong>{' '}
+                                    {cert.supersededBy
+                                        ? 'This certificate has been replaced by a newer version shown on this page. Use the newer one.'
+                                        : 'This certificate is no longer valid. Please contact the Medical Authority.'}
+                                </div>
+                            )}
+
                             {/* Certificate header */}
-                            <div style={{ textAlign: 'center', marginBottom: '28px' }}>
+                            <div style={{ textAlign: 'center', marginBottom: '28px', opacity: cert.status === 'revoked' ? 0.6 : 1 }}>
                                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', marginBottom: '6px' }}>
                                     <Shield size={16} color="var(--color-green-700)" />
                                     <span style={{ fontSize: '11px', fontWeight: 700, letterSpacing: '0.1em', textTransform: 'uppercase', color: 'var(--color-slate-400)' }}>
@@ -65,7 +74,8 @@ const MyCertificates = () => {
                                     { label: 'Issued By', value: cert.issuedBy?.name },
                                     { label: 'Institution', value: cert.issuedBy?.institution },
                                     { label: 'Issue Date', value: cert.issuedDate ? new Date(cert.issuedDate).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' }) : '—' },
-                                    { label: 'Valid Until', value: cert.validUntil ? new Date(cert.validUntil).toLocaleDateString('en-IN') : 'Lifetime validity' },
+                                    { label: 'Valid Until', value: cert.validUntil ? `${new Date(cert.validUntil).toLocaleDateString('en-IN')} (re-assessment due)` : 'Lifetime validity' },
+                                    ...(cert.certificateVersion > 1 ? [{ label: 'Version', value: `${cert.certificateVersion} (re-issued)` }] : []),
                                 ].map(({ label, value }) => (
                                     <div key={label} style={{ display: 'flex', gap: '12px' }}>
                                         <span style={{ width: '148px', fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--color-slate-400)', flexShrink: 0, paddingTop: '1px' }}>

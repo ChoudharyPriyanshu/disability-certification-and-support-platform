@@ -1,5 +1,23 @@
 const mongoose = require('mongoose');
 
+// Statuses in which an application is "in progress" (excludes DRAFT and the
+// terminal APPROVED / REJECTED). An applicant may hold at most one of these.
+const IN_PROGRESS_STATUSES = [
+    'SUBMITTED',
+    'UNDER_REVIEW',
+    'DOCTOR_ASSIGNED',
+    'ASSESSMENT_SCHEDULED',
+    'ASSESSMENT_COMPLETED',
+    'EVALUATION_SUBMITTED',
+    'DOCTOR_APPROVED',
+    'DOCUMENTS_REQUESTED',
+    'DOCTOR_REJECTED',
+    'SECONDARY_REVIEW',
+];
+
+// RPwD Act benchmark disability — most schemes require at least this percentage
+const BENCHMARK_DISABILITY_PERCENTAGE = 40;
+
 const applicationSchema = new mongoose.Schema(
     {
         applicant: {
@@ -169,6 +187,14 @@ const applicationSchema = new mongoose.Schema(
                 max: 100,
             },
             notes: String,
+            // B-11: permanent conditions get a lifetime certificate; temporary /
+            // progressive ones carry a re-assessment date that becomes validUntil.
+            conditionNature: {
+                type: String,
+                enum: ['PERMANENT', 'TEMPORARY'],
+                default: 'PERMANENT',
+            },
+            reassessmentDate: Date,
             supportingDocuments: [
                 {
                     name: String,
@@ -181,6 +207,39 @@ const applicationSchema = new mongoose.Schema(
                 },
             ],
             submittedAt: Date,
+        },
+
+        // W-10: evaluations superseded by a Medical Authority override are archived here
+        evaluationHistory: [
+            {
+                doctor: { type: mongoose.Schema.Types.ObjectId, ref: 'Doctor' },
+                disabilityType: String,
+                disabilityPercentage: Number,
+                conditionNature: String,
+                reassessmentDate: Date,
+                notes: String,
+                supportingDocuments: [
+                    {
+                        name: String,
+                        url: String,
+                        type: { type: String },
+                        uploadedAt: Date,
+                    },
+                ],
+                submittedAt: Date,
+                assessmentDate: Date,
+                assessmentTimeSlot: String,
+                archivedAt: { type: Date, default: Date.now },
+                archivedReason: String,
+            },
+        ],
+
+        // W-5: true while the application is in progress. A partial unique index on
+        // { applicant } over this flag makes duplicate active applications impossible,
+        // even when two submissions race each other.
+        isActiveCase: {
+            type: Boolean,
+            default: false,
         },
 
         // DB-level lock preventing concurrent certificate generation for this
@@ -221,12 +280,24 @@ const applicationSchema = new mongoose.Schema(
     },
     {
         timestamps: true,
+        // W-6: reject a save() if someone else changed the document since it was loaded
+        optimisticConcurrency: true,
     }
+);
+
+applicationSchema.index(
+    { applicant: 1 },
+    { unique: true, partialFilterExpression: { isActiveCase: true }, name: 'one_active_application_per_applicant' }
 );
 
 // Add status change to history on save (Mongoose 9 async style — no next())
 applicationSchema.pre('save', async function () {
+    this.isActiveCase = IN_PROGRESS_STATUSES.includes(this.status);
+
     if (this.isModified('status')) {
+        // Picked up by the post-save hook to notify the applicant (W-18)
+        this.$locals.statusChanged = true;
+
         let changedByModel = 'User';
         if (this._statusChangedByRole === 'ADMIN') changedByModel = 'Admin';
         else if (this._statusChangedByRole === 'DOCTOR') changedByModel = 'Doctor';
@@ -244,4 +315,20 @@ applicationSchema.pre('save', async function () {
     }
 });
 
-module.exports = mongoose.model('Application', applicationSchema);
+// W-18: tell the applicant about every status change. Fire-and-forget so that a
+// mail outage never breaks the workflow.
+applicationSchema.post('save', function (doc) {
+    if (!doc.$locals.statusChanged) return;
+    doc.$locals.statusChanged = false;
+    // Lazy require avoids a circular import (the service loads models)
+    const { notifyApplicationStatusChange } = require('../services/notificationService');
+    notifyApplicationStatusChange(doc).catch((err) => {
+        console.error(`[Notification] Status email for application ${doc._id} failed:`, err.message);
+    });
+});
+
+const Application = mongoose.model('Application', applicationSchema);
+Application.IN_PROGRESS_STATUSES = IN_PROGRESS_STATUSES;
+Application.BENCHMARK_DISABILITY_PERCENTAGE = BENCHMARK_DISABILITY_PERCENTAGE;
+
+module.exports = Application;

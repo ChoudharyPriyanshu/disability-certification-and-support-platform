@@ -148,7 +148,7 @@ async function runMilestone5HardeningTests() {
         console.log('\n[Test 6] Testing On-Chain Certificate Revocation Lifecycle...');
         const { req: reqRev, res: resRev, getResult: getResultRev } = createMockReqRes(
             { id: mongoCertId.toString() },
-            {},
+            { reason: 'Integration test revocation' },
             dummyAdmin
         );
 

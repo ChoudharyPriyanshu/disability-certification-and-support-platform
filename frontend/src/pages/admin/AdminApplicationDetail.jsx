@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { useParams, useNavigate } from 'react-router-dom'
+import { useParams, useNavigate, Link } from 'react-router-dom'
 import { applicationService, certificateService } from '../../services/apiServices'
 import api from '../../utils/api'
 import DashboardLayout from '../../layouts/DashboardLayout'
@@ -58,6 +58,8 @@ const AdminApplicationDetail = () => {
     const [selectedDoctor, setSelectedDoctor] = useState('')
     const [remarks, setRemarks] = useState('')
     const [certLoading, setCertLoading] = useState(false)
+    const [certificates, setCertificates] = useState([])
+    const [reissueReason, setReissueReason] = useState('')
 
     // Interactive Assessment Scheduling Inputs
     const todayStr = getTodayStr()
@@ -86,6 +88,16 @@ const AdminApplicationDetail = () => {
         const res = await applicationService.getById(id)
         setApp(res.data.data)
     }
+
+    // Certificate records for this application (latest first) — only relevant once approved
+    const loadCertificates = () => certificateService.getForApplication(id)
+        .then((res) => setCertificates(res.data.data || []))
+        .catch(() => setCertificates([]))
+
+    useEffect(() => {
+        if (app?.status === 'APPROVED') loadCertificates()
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [app?.status, id])
 
     const action = async (fn, label) => {
         setActionLoading(label)
@@ -161,19 +173,23 @@ const AdminApplicationDetail = () => {
     }
 
     const handleGenerateCert = async () => {
+        const isReissue = latestCert?.status === 'revoked'
+        if (isReissue && !reissueReason.trim()) { toast.error('A reason is required to re-issue'); return }
         setCertLoading(true)
         try {
-            const res = await certificateService.generate(id)
+            const res = await certificateService.generate(id, isReissue ? { reason: reissueReason.trim() } : {})
             if (res.status === 202) {
                 // Transaction broadcast but not yet confirmed — the admin retries to finalise
                 toast(res.data?.message || 'Certificate transaction pending. Retry in a minute.', { icon: '⏳', duration: 6000 })
             } else {
                 toast.success(res.data?.message || 'Certificate generated successfully')
             }
+            setReissueReason('')
         } catch (err) {
             toast.error(err.response?.data?.message || 'Certificate generation failed')
         } finally {
             setCertLoading(false)
+            loadCertificates()
         }
     }
 
@@ -200,6 +216,10 @@ const AdminApplicationDetail = () => {
     const canApprove = isDoctorApproved
     const canReject = (isReceivedStage && !app.assignedDoctor) || isDoctorApproved
     const canGenCert = isApproved
+    const latestCert = certificates[0] || null
+    const evaluation = app.doctorEvaluation
+    const BENCHMARK = 40
+    const isBelowBenchmark = evaluation?.disabilityPercentage != null && evaluation.disabilityPercentage < BENCHMARK
 
     // Current time helper to disable past time slots if today is selected
     const currentHour = new Date().getHours()
@@ -338,6 +358,18 @@ const AdminApplicationDetail = () => {
                                     </div>
                                 </div>
                             </div>
+                            <div style={{ display: 'flex', gap: '24px', flexWrap: 'wrap', marginTop: '10px', fontSize: '13px', color: 'var(--color-green-800)' }}>
+                                <span><strong>Condition:</strong> {app.doctorEvaluation.conditionNature === 'TEMPORARY' ? 'Temporary / progressive' : 'Permanent'}</span>
+                                {app.doctorEvaluation.conditionNature === 'TEMPORARY' && app.doctorEvaluation.reassessmentDate && (
+                                    <span><strong>Re-assessment due:</strong> {new Date(app.doctorEvaluation.reassessmentDate).toLocaleDateString('en-IN')} (certificate valid until then)</span>
+                                )}
+                            </div>
+                            {isBelowBenchmark && (
+                                <div className="alert alert-warning" style={{ marginTop: '10px', fontSize: '12.5px' }}>
+                                    <AlertCircle size={15} style={{ flexShrink: 0 }} aria-hidden="true" />
+                                    <span><strong>Below benchmark disability ({BENCHMARK}%).</strong> A certificate can still be issued, but most RPwD schemes and reservations require at least {BENCHMARK}%.</span>
+                                </div>
+                            )}
                             {app.doctorEvaluation.notes && (
                                 <p style={{ marginTop: '10px', fontSize: '13px', color: 'var(--color-green-700)', fontStyle: 'italic' }}>"{app.doctorEvaluation.notes}"</p>
                             )}
@@ -378,6 +410,28 @@ const AdminApplicationDetail = () => {
                                     </div>
                                 </div>
                             )}
+                        </div>
+                    )}
+
+                    {/* Evaluations superseded by a Medical Authority override (W-10) */}
+                    {app.evaluationHistory?.length > 0 && (
+                        <div className="card">
+                            <h3 style={{ fontSize: '14px', marginBottom: '12px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                <History size={16} color="var(--color-slate-500)" />
+                                Earlier Evaluations ({app.evaluationHistory.length})
+                            </h3>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                                {app.evaluationHistory.map((ev, i) => (
+                                    <div key={ev._id || i} className="card-inset" style={{ padding: '12px 14px', fontSize: '13px' }}>
+                                        <div style={{ fontWeight: 700, color: 'var(--color-slate-800)', marginBottom: '4px' }}>
+                                            {ev.disabilityPercentage}% {ev.disabilityType}
+                                            <span style={{ fontWeight: 400, color: 'var(--color-slate-400)' }}> · submitted {ev.submittedAt ? new Date(ev.submittedAt).toLocaleDateString('en-IN') : '—'}</span>
+                                        </div>
+                                        {ev.notes && <div style={{ fontStyle: 'italic', color: 'var(--color-slate-600)' }}>"{ev.notes}"</div>}
+                                        <div style={{ fontSize: '11.5px', color: 'var(--color-slate-400)', marginTop: '4px' }}>{ev.archivedReason}</div>
+                                    </div>
+                                ))}
+                            </div>
                         </div>
                     )}
                 </div>
@@ -820,22 +874,81 @@ const AdminApplicationDetail = () => {
                         </div>
                     )}
 
-                    {/* Generate certificate — for approved */}
-                    {canGenCert && (
-                        <div className="card" style={{ background: 'var(--color-green-50)', borderColor: 'var(--color-green-200)' }}>
-                            <h3 style={{ fontSize: '14px', color: 'var(--color-green-800)', marginBottom: '8px' }}>
-                                <Award size={14} style={{ display: 'inline', marginRight: '6px' }} />
-                                Generate Certificate
-                            </h3>
-                            <p style={{ fontSize: '12px', color: 'var(--color-green-700)', marginBottom: '12px' }}>
-                                Application approved. Generate and issue the disability certificate.
-                            </p>
-                            <button className="btn btn-primary" style={{ width: '100%', justifyContent: 'center' }}
-                                onClick={handleGenerateCert} disabled={certLoading}>
-                                {certLoading ? <span className="spinner spinner-sm" /> : 'Generate Certificate'}
-                            </button>
-                        </div>
-                    )}
+                    {/* Certificate issuance / re-issue — for approved (B-3, W-13) */}
+                    {canGenCert && (() => {
+                        const state = !latestCert ? 'NONE'
+                            : latestCert.status === 'revoked' ? 'REVOKED'
+                            : latestCert.blockchainStatus
+                        const busy = <span className="spinner spinner-sm" />
+                        return (
+                            <div className="card" style={{ background: state === 'REVOKED' ? '#fef2f2' : 'var(--color-green-50)', borderColor: state === 'REVOKED' ? '#fecaca' : 'var(--color-green-200)' }}>
+                                <h3 style={{ fontSize: '14px', color: state === 'REVOKED' ? 'var(--color-danger)' : 'var(--color-green-800)', marginBottom: '8px' }}>
+                                    <Award size={14} style={{ display: 'inline', marginRight: '6px' }} />
+                                    {state === 'CONFIRMED' ? 'Certificate Issued' : state === 'REVOKED' ? 'Certificate Revoked' : 'Generate Certificate'}
+                                </h3>
+
+                                {state === 'CONFIRMED' && (
+                                    <>
+                                        <p style={{ fontSize: '12px', color: 'var(--color-green-700)', marginBottom: '10px' }}>
+                                            <span style={{ fontFamily: 'var(--font-mono)' }}>{latestCert.certificateNumber}</span>
+                                            {latestCert.certificateVersion > 1 ? ` (v${latestCert.certificateVersion})` : ''} is active on the blockchain
+                                            {latestCert.validUntil ? `, valid until ${new Date(latestCert.validUntil).toLocaleDateString('en-IN')}` : ' (lifetime)'}.
+                                        </p>
+                                        <Link to="/admin/certificates" className="btn btn-secondary btn-sm" style={{ width: '100%', justifyContent: 'center' }}>
+                                            Manage in Certificates
+                                        </Link>
+                                    </>
+                                )}
+
+                                {state === 'NONE' && (
+                                    <>
+                                        <p style={{ fontSize: '12px', color: 'var(--color-green-700)', marginBottom: '12px' }}>
+                                            Application approved. Generate and issue the disability certificate.
+                                        </p>
+                                        <button className="btn btn-primary" style={{ width: '100%', justifyContent: 'center' }}
+                                            onClick={handleGenerateCert} disabled={certLoading}>
+                                            {certLoading ? busy : 'Generate Certificate'}
+                                        </button>
+                                    </>
+                                )}
+
+                                {['PENDING', 'FAILED'].includes(state) && (
+                                    <>
+                                        <p style={{ fontSize: '12px', color: 'var(--color-slate-700)', marginBottom: '12px' }}>
+                                            {state === 'PENDING'
+                                                ? 'The blockchain transaction has not been confirmed yet.'
+                                                : `The last issuance attempt failed${latestCert.blockchainError ? `: ${latestCert.blockchainError}` : '.'}`}
+                                            {' '}Retrying continues the same certificate ({latestCert.certificateNumber}) — no duplicate is created.
+                                        </p>
+                                        <button className="btn btn-primary" style={{ width: '100%', justifyContent: 'center' }}
+                                            onClick={handleGenerateCert} disabled={certLoading}>
+                                            {certLoading ? busy : 'Retry Issuance'}
+                                        </button>
+                                    </>
+                                )}
+
+                                {state === 'REVOKED' && (
+                                    <>
+                                        <p style={{ fontSize: '12px', color: 'var(--color-slate-700)', marginBottom: '10px' }}>
+                                            <span style={{ fontFamily: 'var(--font-mono)' }}>{latestCert.certificateNumber}</span> was revoked
+                                            {latestCert.revokedAt ? ` on ${new Date(latestCert.revokedAt).toLocaleDateString('en-IN')}` : ''}
+                                            {latestCert.revocationReason ? ` — "${latestCert.revocationReason}"` : ''}.
+                                            {' '}You can issue a corrected certificate as version {(latestCert.certificateVersion || 1) + 1} with a new ID. The revoked one stays revoked.
+                                        </p>
+                                        <label className="form-label" htmlFor="reissue-reason" style={{ fontSize: '12px' }}>Reason for re-issue (required)</label>
+                                        <textarea id="reissue-reason" className="form-input form-textarea" rows={2} maxLength={500}
+                                            value={reissueReason} onChange={(e) => setReissueReason(e.target.value)}
+                                            placeholder="e.g. Corrected disability percentage after review"
+                                            style={{ fontSize: '12px', marginBottom: '8px' }} />
+                                        <button className="btn btn-primary" style={{ width: '100%', justifyContent: 'center' }}
+                                            onClick={handleGenerateCert} disabled={certLoading || !reissueReason.trim()}>
+                                            {certLoading ? busy : 'Re-issue Certificate'}
+                                        </button>
+                                    </>
+                                )}
+                            </div>
+                        )
+                    })()}
                 </div>
             </div>
         </DashboardLayout>

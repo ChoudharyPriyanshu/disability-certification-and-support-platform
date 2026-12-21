@@ -20,7 +20,7 @@ const CaseDetail = () => {
     const [loading, setLoading] = useState(true)
     const [submitting, setSubmitting] = useState(false)
     const [submitted, setSubmitted] = useState(false)
-    const [form, setForm] = useState({ disabilityType: '', disabilityPercentage: '', notes: '' })
+    const [form, setForm] = useState({ disabilityType: '', disabilityPercentage: '', notes: '', conditionNature: 'PERMANENT', reassessmentDate: '' })
     const [files, setFiles] = useState([])
 
     // Doctor Decision state
@@ -38,6 +38,8 @@ const CaseDetail = () => {
                     disabilityType: data.doctorEvaluation.disabilityType,
                     disabilityPercentage: data.doctorEvaluation.disabilityPercentage,
                     notes: data.doctorEvaluation.notes || '',
+                    conditionNature: data.doctorEvaluation.conditionNature || 'PERMANENT',
+                    reassessmentDate: data.doctorEvaluation.reassessmentDate ? data.doctorEvaluation.reassessmentDate.slice(0, 10) : '',
                 })
             } else if (data.disabilityType) {
                 setForm((f) => ({
@@ -95,8 +97,14 @@ const CaseDetail = () => {
 
     const handleSubmitEvaluation = async (e) => {
         e.preventDefault()
-        if (!form.disabilityType || !form.disabilityPercentage) {
-            toast.error('Please fill in all required fields')
+        // 0% is a valid finding — check for an empty field, not a falsy value
+        const pct = Number(form.disabilityPercentage)
+        if (!form.disabilityType || form.disabilityPercentage === '' || !Number.isInteger(pct) || pct < 0 || pct > 100) {
+            toast.error('Select the disability type and enter a whole-number percentage between 0 and 100')
+            return
+        }
+        if (form.conditionNature === 'TEMPORARY' && !form.reassessmentDate) {
+            toast.error('Set a re-assessment date for a temporary condition')
             return
         }
         setSubmitting(true)
@@ -105,6 +113,11 @@ const CaseDetail = () => {
         formData.append('disabilityType', form.disabilityType)
         formData.append('disabilityPercentage', form.disabilityPercentage)
         formData.append('notes', form.notes)
+        formData.append('conditionNature', form.conditionNature)
+        if (form.conditionNature === 'TEMPORARY') {
+            // Noon local time avoids the date shifting across timezones
+            formData.append('reassessmentDate', new Date(`${form.reassessmentDate}T12:00:00`).toISOString())
+        }
         files.forEach((file) => {
             formData.append('evidence', file)
         })
@@ -458,7 +471,10 @@ const CaseDetail = () => {
                         </div>
                         <p style={{ fontSize: '14px', color: 'var(--color-green-800)', marginBottom: '24px', lineHeight: 1.6 }}>
                             <strong>Confirmed Disability:</strong> {form.disabilityType || caseData.doctorEvaluation?.disabilityType}<br />
-                            <strong>Percentage:</strong> {form.disabilityPercentage || caseData.doctorEvaluation?.disabilityPercentage}%<br />
+                            <strong>Percentage:</strong> {caseData.doctorEvaluation?.disabilityPercentage ?? form.disabilityPercentage}%<br />
+                            <strong>Condition:</strong> {(caseData.doctorEvaluation?.conditionNature || form.conditionNature) === 'TEMPORARY'
+                                ? `Temporary — re-assess by ${new Date(caseData.doctorEvaluation?.reassessmentDate || form.reassessmentDate).toLocaleDateString('en-IN')}`
+                                : 'Permanent'}<br />
                             <span style={{ fontSize: '12.5px', color: 'var(--color-green-700)' }}>
                                 Your evaluation has been submitted to the medical authority for final certificate processing.
                             </span>
@@ -600,7 +616,51 @@ const CaseDetail = () => {
                                                 onChange={(e) => setForm((f) => ({ ...f, disabilityPercentage: e.target.value }))}
                                                 placeholder="Or enter exact percentage"
                                                 style={{ marginTop: '6px' }} />
+                                            {form.disabilityPercentage !== '' && Number(form.disabilityPercentage) < 40 && (
+                                                <div style={{ fontSize: '12px', color: 'var(--color-amber-800, #92400e)', marginTop: '6px' }}>
+                                                    Below the 40% benchmark disability — most schemes require at least 40%. You can still submit this finding.
+                                                </div>
+                                            )}
                                         </div>
+                                        <fieldset className="form-field" style={{ border: 'none', padding: 0, margin: 0 }}>
+                                            <legend className="form-label">Nature of Condition</legend>
+                                            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                                                {[
+                                                    { id: 'PERMANENT', label: 'Permanent', hint: 'Lifetime certificate' },
+                                                    { id: 'TEMPORARY', label: 'Temporary / progressive', hint: 'Needs re-assessment' },
+                                                ].map((opt) => (
+                                                    <label key={opt.id} style={{
+                                                        flex: '1 1 200px', display: 'flex', gap: '8px', alignItems: 'flex-start', cursor: 'pointer',
+                                                        padding: '8px 12px', borderRadius: 'var(--radius-md)',
+                                                        border: `1.5px solid ${form.conditionNature === opt.id ? 'var(--color-green-600)' : 'var(--border-color)'}`,
+                                                        background: form.conditionNature === opt.id ? 'var(--color-green-50)' : 'var(--surface-secondary)',
+                                                    }}>
+                                                        <input type="radio" name="conditionNature" value={opt.id}
+                                                            disabled={isFormInactive}
+                                                            checked={form.conditionNature === opt.id}
+                                                            onChange={() => setForm((f) => ({ ...f, conditionNature: opt.id }))} />
+                                                        <span>
+                                                            <span style={{ display: 'block', fontSize: '13px', fontWeight: 600 }}>{opt.label}</span>
+                                                            <span style={{ fontSize: '11.5px', color: 'var(--color-slate-400)' }}>{opt.hint}</span>
+                                                        </span>
+                                                    </label>
+                                                ))}
+                                            </div>
+                                            {form.conditionNature === 'TEMPORARY' && (
+                                                <div style={{ marginTop: '10px' }}>
+                                                    <label className="form-label" htmlFor="reassess">Re-assessment date</label>
+                                                    <input id="reassess" type="date" className="form-input"
+                                                        disabled={isFormInactive}
+                                                        min={new Date(Date.now() + 86400000).toISOString().slice(0, 10)}
+                                                        max={new Date(new Date().setFullYear(new Date().getFullYear() + 5)).toISOString().slice(0, 10)}
+                                                        value={form.reassessmentDate}
+                                                        onChange={(e) => setForm((f) => ({ ...f, reassessmentDate: e.target.value }))} />
+                                                    <div style={{ fontSize: '11.5px', color: 'var(--color-slate-400)', marginTop: '4px' }}>
+                                                        The certificate will be valid until this date.
+                                                    </div>
+                                                </div>
+                                            )}
+                                        </fieldset>
                                         <div className="form-field">
                                             <label className="form-label">Supporting Evidence (Photographs & Reports)</label>
                                             <div style={{ 
