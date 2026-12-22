@@ -21,6 +21,7 @@ const schemeRoutes = require('./routes/schemeRoutes');
 const productRoutes = require('./routes/productRoutes');
 const orderRoutes = require('./routes/orderRoutes');
 const fileRoutes = require('./routes/fileRoutes');
+const aadhaarRoutes = require('./routes/aadhaarRoutes');
 
 const app = express();
 
@@ -60,6 +61,7 @@ app.use('/api/schemes', schemeRoutes);
 app.use('/api/products', productRoutes);
 app.use('/api/orders', orderRoutes);
 app.use('/api/files', fileRoutes);
+app.use('/api/aadhaar', aadhaarRoutes);
 
 // Health check — public part is minimal; admins also get blockchain details (B-14)
 app.get('/api/health', async (req, res) => {
@@ -109,6 +111,14 @@ mongoose
             await blockchainService.validateBlockchainConfig();
         } catch (chainErr) {
             console.warn('⚠️ Blockchain config validation warning:', chainErr.message);
+        }
+
+        // Aadhaar Offline e-KYC: say clearly whether it is usable and why not
+        const ekyc = require('./services/aadhaarVerificationService').describeConfiguration();
+        if (ekyc.available) {
+            console.log(`✓ Aadhaar Offline e-KYC enabled (${ekyc.certificates.filter((c) => !c.expired).length} valid UIDAI certificate(s))`);
+        } else {
+            console.warn(`⚠️ Aadhaar Offline e-KYC disabled: ${ekyc.reason}`);
         }
 
         app.listen(PORT, () => {

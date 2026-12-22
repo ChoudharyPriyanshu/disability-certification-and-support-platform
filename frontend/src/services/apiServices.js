@@ -97,3 +97,13 @@ export const orderService = {
 export const healthService = {
     getDetails: () => api.get('/health/details'),
 }
+
+// Aadhaar Paperless Offline e-KYC
+export const aadhaarService = {
+    availability: () => api.get('/aadhaar/offline-ekyc/availability'),
+    // formData: ekycZip (File), shareCode, consent ('true'), mobile (optional)
+    verifyOffline: (formData) => api.post('/aadhaar/offline-ekyc/verify', formData, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+    }),
+    status: () => api.get('/aadhaar/status'),
+}

@@ -10,12 +10,15 @@
     "create-admin": "node services/createAdmin.js",
     "reencrypt": "node services/reencryptData.js",
     "create-keystore": "node services/createKeystore.js",
-    "migrate": "node services/migrateData.js"
+    "migrate": "node services/migrateData.js",
+    "check-uidai-cert": "node services/checkUidaiCert.js"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "dependencies": {
+    "@xmldom/xmldom": "^0.8.15",
+    "@zip.js/zip.js": "^2.28.0",
     "bcryptjs": "^3.0.3",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.6",
@@ -34,6 +37,7 @@
     "pdf-lib": "^1.17.1",
     "qrcode": "^1.5.4",
     "razorpay": "^2.9.6",
+    "xml-crypto": "^6.4.0",
     "xss": "^1.0.15"
   },
   "devDependencies": {

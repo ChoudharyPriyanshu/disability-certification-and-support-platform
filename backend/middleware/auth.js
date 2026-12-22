@@ -96,4 +96,14 @@ const authorize = (...roles) => {
     };
 };
 
-module.exports = { protect, authorize };
+/**
+ * Authenticate when a Bearer token is sent, otherwise continue anonymously.
+ * Used by endpoints that serve both visitors (e.g. during registration) and signed-in users.
+ */
+const optionalAuth = (req, res, next) => {
+    const header = req.headers.authorization || '';
+    if (header.startsWith('Bearer ')) return protect(req, res, next);
+    return next();
+};
+
+module.exports = { protect, authorize, optionalAuth };

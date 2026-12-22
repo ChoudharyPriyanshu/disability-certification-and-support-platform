@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { useAuth } from '../../context/AuthContext'
 import { authService } from '../../services/apiServices'
 import AuthLayout from '../../layouts/AuthLayout'
+import AadhaarOfflineKyc from '../../components/AadhaarOfflineKyc'
 import { AlertCircle, Eye, EyeOff, CheckCircle2 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import {
@@ -26,6 +27,26 @@ const Register = () => {
     const [fieldErrors, setFieldErrors] = useState({})
     const [touched, setTouched] = useState({})
     const isSubmitting = useRef(false) // Prevent duplicate submissions
+    // Aadhaar Offline e-KYC result: { token, prefill } once verified
+    const [ekyc, setEkyc] = useState(null)
+    const [ekycKey, setEkycKey] = useState(0) // remounts the e-KYC panel after an expired token
+    const verified = ekyc?.prefill || null
+    const lockDob = Boolean(verified?.dateOfBirth)
+    const lockGender = Boolean(verified?.gender)
+    const lockAddress = Boolean(verified?.address && verified.address.length >= 10)
+
+    const handleEkycVerified = (data) => {
+        const p = data.prefill || {}
+        setEkyc({ token: data.verificationToken, prefill: p })
+        setForm((f) => ({
+            ...f,
+            name: p.name || f.name,
+            dateOfBirth: p.dateOfBirth || f.dateOfBirth,
+            gender: p.gender || f.gender,
+            address: p.address && p.address.length >= 10 ? p.address : f.address,
+        }))
+        setFieldErrors((prev) => ({ ...prev, name: '', dateOfBirth: '', gender: '', address: '' }))
+    }
 
     const { login } = useAuth()
     const navigate = useNavigate()
@@ -55,7 +76,12 @@ const Register = () => {
             case 'password': err = validatePassword(value); break
             case 'confirmPassword': err = validateConfirmPassword(form.password, value); break
             case 'phone': err = validatePhone(value); break
-            case 'aadhaar': err = validateAadhaar(value); break
+            case 'aadhaar':
+                err = validateAadhaar(value)
+                if (!err && ekyc?.prefill?.aadhaarLast4 && value.slice(-4) !== ekyc.prefill.aadhaarLast4) {
+                    err = `Must end in ${ekyc.prefill.aadhaarLast4}, as in your verified e-KYC file`
+                }
+                break
             case 'dateOfBirth': err = validateDateOfBirth(value); break
             case 'gender': err = validateGender(value); break
             case 'address': err = validateAddress(value); break
@@ -63,7 +89,7 @@ const Register = () => {
         }
         setFieldErrors((prev) => ({ ...prev, [key]: err }))
         return err
-    }, [form.password])
+    }, [form.password, ekyc])
 
     const handleBlur = (key) => () => {
         setTouched((prev) => ({ ...prev, [key]: true }))
@@ -121,6 +147,13 @@ const Register = () => {
 
         // Validate Step 2
         const errs = validateStep2(form)
+        if (!errs.aadhaar && verified?.aadhaarLast4 && form.aadhaar.slice(-4) !== verified.aadhaarLast4) {
+            errs.aadhaar = `Must end in ${verified.aadhaarLast4}, as in your verified e-KYC file`
+        }
+        if (!errs.dateOfBirth && verified && !verified.dateOfBirth && verified.yearOfBirth
+            && new Date(form.dateOfBirth).getFullYear() !== verified.yearOfBirth) {
+            errs.dateOfBirth = `Year of birth must be ${verified.yearOfBirth}, as in your verified e-KYC file`
+        }
         setFieldErrors((prev) => ({ ...prev, ...errs }))
         setTouched((prev) => ({
             ...prev, phone: true, aadhaar: true, dateOfBirth: true, gender: true, address: true,
@@ -148,6 +181,7 @@ const Register = () => {
                 dateOfBirth: form.dateOfBirth,
                 gender: form.gender,
                 address: form.address.trim(),
+                ...(ekyc?.token && { aadhaarVerificationToken: ekyc.token }),
             }
             const { data } = await authService.register(payload)
             login(data.data)
@@ -155,6 +189,11 @@ const Register = () => {
             navigate('/dashboard')
         } catch (err) {
             const resData = err.response?.data
+            // Expired / already-used e-KYC verification: ask the user to verify again
+            if (resData?.errors?.some((e) => e.field === 'aadhaarVerification')) {
+                setEkyc(null)
+                setEkycKey((k) => k + 1)
+            }
             // Handle structured field errors from backend
             if (resData?.errors && Array.isArray(resData.errors)) {
                 const backendErrors = {}
@@ -246,6 +285,8 @@ const Register = () => {
                             placeholder="As on Aadhaar card"
                             value={form.name}
                             onChange={setField('name')}
+                            readOnly={Boolean(verified)}
+                            title={verified ? 'Verified through Aadhaar e-KYC' : undefined}
                             onBlur={handleBlur('name')}
                             autoComplete="name"
                             aria-required="true"
@@ -388,6 +429,15 @@ const Register = () => {
                         <FieldError field="phone" />
                     </div>
 
+                    {/* Aadhaar Paperless Offline e-KYC (optional) */}
+                    <AadhaarOfflineKyc
+                        key={ekycKey}
+                        mode="register"
+                        mobile={form.phone}
+                        onVerified={handleEkycVerified}
+                        onReset={() => setEkyc(null)}
+                    />
+
                     {/* Aadhaar */}
                     <div className="form-field">
                         <label className="form-label" htmlFor="aadhaar">
@@ -413,7 +463,9 @@ const Register = () => {
                             </span>
                         )}
                         <span className="form-hint" id="aadhaar-hint">
-                            Encrypted with AES-256 before storage. Never stored in plain text.
+                            {verified
+                                ? `Must end in ${verified.aadhaarLast4}. With e-KYC your Aadhaar number is not stored — only a one-way fingerprint that prevents duplicate accounts.`
+                                : 'Encrypted with AES-256 before storage. Never stored in plain text.'}
                         </span>
                         <FieldError field="aadhaar" />
                     </div>
@@ -429,6 +481,7 @@ const Register = () => {
                                 className={`form-input${hasFieldError('dateOfBirth') ? ' error' : ''}`}
                                 value={form.dateOfBirth}
                                 onChange={setField('dateOfBirth')}
+                                readOnly={lockDob}
                                 onBlur={handleBlur('dateOfBirth')}
                                 max={getMaxDobStr()}
                                 min={getMinDobStr()}
@@ -447,6 +500,7 @@ const Register = () => {
                                 className={`form-input form-select${hasFieldError('gender') ? ' error' : ''}`}
                                 value={form.gender}
                                 onChange={setField('gender')}
+                                disabled={lockGender}
                                 onBlur={handleBlur('gender')}
                                 aria-required="true"
                                 aria-invalid={!!hasFieldError('gender')}
@@ -474,6 +528,7 @@ const Register = () => {
                             placeholder="Full residential address (min. 10 characters)"
                             value={form.address}
                             onChange={setField('address')}
+                            readOnly={lockAddress}
                             onBlur={handleBlur('address')}
                             maxLength={500}
                             aria-required="true"

@@ -31,6 +31,8 @@ const csrfProtection = (req, res, next) => {
     const exemptPaths = [
         '/api/auth/login',
         '/api/auth/register',
+        // Public pre-registration step (multipart); authenticated use relies on the Bearer token
+        '/api/aadhaar/offline-ekyc/verify',
     ];
 
     if (exemptPaths.includes(req.path)) {

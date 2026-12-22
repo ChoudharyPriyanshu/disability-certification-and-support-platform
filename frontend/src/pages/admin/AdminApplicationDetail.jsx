@@ -269,6 +269,11 @@ const AdminApplicationDetail = () => {
                                 <p style={{ fontSize: '13px', color: 'var(--color-slate-400)' }}>
                                     {app.applicant?.email} · {app.applicant?.phone}
                                 </p>
+                                <span className={`badge ${app.applicant?.identityVerification?.status === 'VERIFIED' ? 'badge-approved' : 'badge-submitted'}`}
+                                    style={{ fontSize: '10.5px', marginTop: '6px', display: 'inline-block' }}
+                                    title={app.applicant?.identityVerification?.verifiedAt ? `Verified ${new Date(app.applicant.identityVerification.verifiedAt).toLocaleDateString('en-IN')}` : undefined}>
+                                    {app.applicant?.identityVerification?.status === 'VERIFIED' ? 'Identity verified · Aadhaar Offline e-KYC' : 'Identity not verified (self-declared)'}
+                                </span>
                             </div>
                             <span className={`badge ${BADGE_MAP[app.status]}`}>{app.status?.replace(/_/g, ' ')}</span>
                         </div>

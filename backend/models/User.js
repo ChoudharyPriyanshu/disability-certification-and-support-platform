@@ -43,6 +43,18 @@ const userSchema = new mongoose.Schema(
             sparse: true,
             select: false,
         },
+        // Identity verification summary (details live in AadhaarVerification)
+        identityVerification: {
+            status: {
+                type: String,
+                enum: ['UNVERIFIED', 'VERIFIED'],
+                default: 'UNVERIFIED',
+            },
+            method: { type: String, default: null }, // e.g. OFFLINE_EKYC_XML
+            verifiedAt: { type: Date, default: null },
+            verification: { type: mongoose.Schema.Types.ObjectId, ref: 'AadhaarVerification', default: null },
+            referenceLast4: { type: String, default: null },
+        },
         // S-9: per-account lockout after repeated failed logins
         failedLoginAttempts: {
             type: Number,

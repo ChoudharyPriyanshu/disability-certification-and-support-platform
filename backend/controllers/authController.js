@@ -11,6 +11,11 @@ const MAX_FAILED_LOGINS = 5;
 const LOCK_MINUTES = 15;
 const { sanitize } = require('../middleware/validateRegistration');
 const { sendDoctorOnboardingEmail } = require('../services/emailService');
+const {
+    claimRegistrationVerification,
+    releaseRegistrationVerification,
+    linkVerificationToUser,
+} = require('./aadhaarController');
 
 const generateTempPassword = () => {
     const chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%^&*';
@@ -30,13 +35,14 @@ const generateTempPassword = () => {
  */
 const registerUser = async (req, res, next) => {
     try {
-        const { name, email, password, phone, aadhaar, address, dateOfBirth, gender } = req.body;
+        const { name, email, password, phone, aadhaar, address, aadhaarVerificationToken } = req.body;
+        let { dateOfBirth, gender } = req.body;
 
         // Sanitize inputs (defense-in-depth beyond express-validator)
-        const cleanName = sanitize(name?.replace(/\s+/g, ' ').trim());
+        let cleanName = sanitize(name?.replace(/\s+/g, ' ').trim());
         const cleanEmail = sanitize(email?.trim().toLowerCase());
         const cleanPhone = sanitize(phone?.trim());
-        const cleanAddress = sanitize(address?.trim());
+        let cleanAddress = sanitize(address?.trim());
 
         // Check if email already exists
         const existingEmail = await User.findOne({ email: cleanEmail });
@@ -60,10 +66,47 @@ const registerUser = async (req, res, next) => {
             }
         }
 
+        // Aadhaar Offline e-KYC (optional): the verified identity overrides what was typed
+        let ekyc = null;
+        if (aadhaarVerificationToken) {
+            try {
+                ekyc = await claimRegistrationVerification(aadhaarVerificationToken);
+            } catch (err) {
+                return res.status(err.httpStatus || 400).json({
+                    success: false,
+                    code: err.code,
+                    message: err.message,
+                    errors: [{ field: 'aadhaarVerification', message: err.message }],
+                });
+            }
+            const id = ekyc.identity;
+            if (!aadhaar || aadhaar.trim().slice(-4) !== id.last4) {
+                await releaseRegistrationVerification(ekyc.verification._id);
+                return res.status(400).json({
+                    success: false,
+                    message: 'The Aadhaar number entered does not match your verified e-KYC file.',
+                    errors: [{ field: 'aadhaar', message: `Must end in ${id.last4}, as in your verified e-KYC file` }],
+                });
+            }
+            if (!id.dateOfBirth && id.yearOfBirth && new Date(dateOfBirth).getFullYear() !== id.yearOfBirth) {
+                await releaseRegistrationVerification(ekyc.verification._id);
+                return res.status(400).json({
+                    success: false,
+                    message: `Date of birth must be in ${id.yearOfBirth}, as in your verified e-KYC file.`,
+                    errors: [{ field: 'dateOfBirth', message: `Year of birth must be ${id.yearOfBirth}` }],
+                });
+            }
+            cleanName = sanitize(id.name);
+            if (id.dateOfBirth) dateOfBirth = id.dateOfBirth;
+            if (id.gender) gender = id.gender;
+            if (id.address && id.address.length >= 10) cleanAddress = sanitize(id.address);
+        }
+
         // S-8: one account per Aadhaar, checked via a keyed hash (the ciphertext is
         // randomised, so it can't be compared)
         const aadhaarHash = aadhaar ? hashIdentifier(aadhaar) : undefined;
         if (aadhaarHash && await User.exists({ aadhaarHash })) {
+            if (ekyc) await releaseRegistrationVerification(ekyc.verification._id);
             return res.status(409).json({
                 success: false,
                 message: 'An account with this Aadhaar number already exists',
@@ -71,20 +114,37 @@ const registerUser = async (req, res, next) => {
             });
         }
 
-        // Encrypt Aadhaar — never store raw
-        const encryptedAadhaar = aadhaar ? encrypt(aadhaar.trim()) : undefined;
+        // Encrypt Aadhaar — never store raw. On the e-KYC path the number is not stored at all
+        // (identity is proven by the verified file); only the keyed hash is kept, for duplicates.
+        const encryptedAadhaar = aadhaar && !ekyc ? encrypt(aadhaar.trim()) : undefined;
 
-        const user = await User.create({
-            name: cleanName,
-            email: cleanEmail,
-            password, // Hashed by pre-save hook — never log raw
-            phone: cleanPhone,
-            aadhaar: encryptedAadhaar,
-            aadhaarHash,
-            address: cleanAddress,
-            dateOfBirth,
-            gender,
-        });
+        let user;
+        try {
+            user = await User.create({
+                name: cleanName,
+                email: cleanEmail,
+                password, // Hashed by pre-save hook — never log raw
+                phone: cleanPhone,
+                aadhaar: encryptedAadhaar,
+                aadhaarHash,
+                address: cleanAddress,
+                dateOfBirth,
+                gender,
+                ...(ekyc && {
+                    identityVerification: {
+                        status: 'VERIFIED',
+                        method: 'OFFLINE_EKYC_XML',
+                        verifiedAt: ekyc.verification.createdAt,
+                        verification: ekyc.verification._id,
+                        referenceLast4: ekyc.identity.last4,
+                    },
+                }),
+            });
+        } catch (createErr) {
+            if (ekyc) await releaseRegistrationVerification(ekyc.verification._id);
+            throw createErr;
+        }
+        if (ekyc) await linkVerificationToUser(ekyc.verification._id, user._id);
 
         const token = generateToken(user._id, 'PWD_USER');
 
@@ -100,6 +160,7 @@ const registerUser = async (req, res, next) => {
                 dateOfBirth: user.dateOfBirth,
                 gender: user.gender,
                 role: 'PWD_USER',
+                identityVerification: { status: user.identityVerification?.status || 'UNVERIFIED' },
                 token,
             },
         });
@@ -419,6 +480,19 @@ const updateProfile = async (req, res, next) => {
                 break;
             default:
                 Model = User;
+        }
+
+        // Identity fields verified through Aadhaar e-KYC cannot be edited by hand
+        if (req.user.role === 'PWD_USER' && req.user.identityVerification?.status === 'VERIFIED') {
+            const sameDay = (a, b) => Boolean(a && b) && new Date(a).toISOString().slice(0, 10) === new Date(b).toISOString().slice(0, 10);
+            const changed = [
+                updateData.name !== undefined && updateData.name !== req.user.name && 'name',
+                updateData.gender !== undefined && updateData.gender !== req.user.gender && 'gender',
+                updateData.dateOfBirth !== undefined && !sameDay(updateData.dateOfBirth, req.user.dateOfBirth) && 'dateOfBirth',
+            ].find(Boolean);
+            if (changed) {
+                return fail(changed, 'This detail was verified through Aadhaar e-KYC and cannot be changed here.');
+            }
         }
 
         const updatedUser = await Model.findByIdAndUpdate(

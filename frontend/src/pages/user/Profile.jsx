@@ -1,19 +1,41 @@
 import { useState, useEffect } from 'react'
 import { useAuth } from '../../context/AuthContext'
-import { authService } from '../../services/apiServices'
+import { authService, aadhaarService } from '../../services/apiServices'
+import AadhaarOfflineKyc from '../../components/AadhaarOfflineKyc'
 import DashboardLayout from '../../layouts/DashboardLayout'
-import { User, Mail, Phone, MapPin, Calendar, Hash, Briefcase, Award, Building, Save, Edit2, X } from 'lucide-react'
+import { User, Mail, Phone, MapPin, Calendar, Hash, Briefcase, Award, Building, Save, Edit2, X, ShieldCheck } from 'lucide-react'
 import { motion } from 'framer-motion'
 import toast from 'react-hot-toast'
 import { getMaxDobStr, getMinDobStr, validateDateOfBirth } from '../../utils/validators'
 
 const Profile = () => {
-    const { user: authUser, role, setUser: setAuthUser } = useAuth()
+    const { user: authUser, role, updateUser } = useAuth()
     const [profile, setProfile] = useState(null)
     const [loading, setLoading] = useState(true)
     const [isEditing, setIsEditing] = useState(false)
     const [formData, setFormData] = useState({})
     const [saving, setSaving] = useState(false)
+
+    const [idStatus, setIdStatus] = useState(null)
+
+    const loadIdStatus = () => aadhaarService.status()
+        .then((res) => setIdStatus(res.data.data))
+        .catch(() => setIdStatus(null))
+
+    useEffect(() => {
+        if (role === 'PWD_USER') loadIdStatus()
+    }, [role])
+
+    const handleEkycVerified = async (data) => {
+        setIdStatus(data)
+        try {
+            const res = await authService.getProfile()
+            setProfile(res.data.data)
+            setFormData(res.data.data)
+            updateUser({ name: res.data.data.name })
+        } catch { /* profile refresh is best-effort */ }
+        toast.success('Aadhaar verified — your profile now shows your verified details')
+    }
 
     useEffect(() => {
         const fetchProfile = async () => {
@@ -52,7 +74,7 @@ const Profile = () => {
             const res = await authService.updateProfile(formData)
             setProfile(res.data.data)
             if (res.data.data.name !== authUser.name) {
-                setAuthUser({ ...authUser, name: res.data.data.name })
+                updateUser({ name: res.data.data.name })
             }
             setIsEditing(false)
             toast.success('Profile updated successfully')
@@ -74,6 +96,9 @@ const Profile = () => {
         )
     }
 
+    const isIdVerified = role === 'PWD_USER' && profile?.identityVerification?.status === 'VERIFIED'
+    const lockedFields = isIdVerified ? ['name', 'dateOfBirth'] : []
+
     const renderField = (label, value, Icon, name, type = "text") => (
         <div className="form-field" style={{ marginBottom: '16px' }}>
             <label className="form-label" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -88,7 +113,8 @@ const Profile = () => {
                     onChange={handleChange}
                     max={type === 'date' ? getMaxDobStr() : undefined}
                     min={type === 'date' ? getMinDobStr() : undefined}
-                    disabled={name === 'email'}
+                    disabled={name === 'email' || lockedFields.includes(name)}
+                    title={lockedFields.includes(name) ? 'Verified through Aadhaar e-KYC' : undefined}
                 />
             ) : (
                 <div className="card-inset" style={{ fontSize: '0.9375rem', color: 'var(--color-slate-800)' }}>
@@ -149,13 +175,13 @@ const Profile = () => {
                                     {renderField('Phone Number', profile?.phone, Phone, 'phone', 'tel')}
                                     {renderField('Date of Birth', profile?.dateOfBirth ? new Date(profile.dateOfBirth).toISOString().split('T')[0] : '', Calendar, 'dateOfBirth', 'date')}
                                     <div style={{ gridColumn: 'span 2' }}>
-                                        {renderField('Aadhaar Number (Last 4 digits)', profile?.aadhaar ? '•••• •••• ' + profile.aadhaar.slice(-4) : '', Hash, 'aadhaar')}
+                                        {renderField('Aadhaar Number (Last 4 digits)', profile?.identityVerification?.referenceLast4 ? '•••• •••• ' + profile.identityVerification.referenceLast4 : (profile?.aadhaar ? '•••• •••• ' + profile.aadhaar.slice(-4) : ''), Hash, 'aadhaar')}
                                     </div>
                                     <div style={{ gridColumn: 'span 2' }}>
                                         <div className="form-field" style={{ marginBottom: '16px' }}>
                                             <label className="form-label">Gender</label>
                                             {isEditing ? (
-                                                <select name="gender" className="form-input form-select" value={formData.gender || ''} onChange={handleChange}>
+                                                <select name="gender" className="form-input form-select" value={formData.gender || ''} onChange={handleChange} disabled={isIdVerified} title={isIdVerified ? 'Verified through Aadhaar e-KYC' : undefined}>
                                                     <option value="">Select Gender</option>
                                                     <option value="Male">Male</option>
                                                     <option value="Female">Female</option>
@@ -209,6 +235,32 @@ const Profile = () => {
                         )}
                     </form>
                 </motion.div>
+
+                {/* Identity verification (applicants only) */}
+                {role === 'PWD_USER' && (
+                    <div className="card" style={{ marginTop: '20px' }}>
+                        <h3 style={{ fontSize: '1rem', marginBottom: '10px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                            <ShieldCheck size={17} color="var(--color-green-700)" aria-hidden="true" /> Identity Verification
+                        </h3>
+                        {idStatus?.status === 'VERIFIED' ? (
+                            <div style={{ fontSize: '13.5px', color: 'var(--color-slate-700)', lineHeight: 1.7 }}>
+                                <span className="badge badge-approved" style={{ marginBottom: '6px' }}>Verified · Aadhaar Offline e-KYC</span>
+                                <div>Aadhaar: <span style={{ fontFamily: 'var(--font-mono)' }}>{idStatus.aadhaarMasked}</span></div>
+                                <div>Verified on: {idStatus.verifiedAt ? new Date(idStatus.verifiedAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }) : '—'}</div>
+                                <div style={{ fontSize: '12px', color: 'var(--color-slate-400)', marginTop: '4px' }}>
+                                    Your name, date of birth and gender come from UIDAI and can&apos;t be edited here.
+                                </div>
+                            </div>
+                        ) : (
+                            <>
+                                <p style={{ fontSize: '13px', color: 'var(--color-slate-500)', marginBottom: '12px' }}>
+                                    Your identity is not verified yet. Verifying with Aadhaar Offline e-KYC confirms your details with UIDAI and can speed up your application.
+                                </p>
+                                <AadhaarOfflineKyc mode="profile" mobile={profile?.phone || ''} onVerified={handleEkycVerified} />
+                            </>
+                        )}
+                    </div>
+                )}
             </div>
         </DashboardLayout>
     )

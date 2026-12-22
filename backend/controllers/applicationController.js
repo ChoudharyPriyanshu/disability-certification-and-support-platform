@@ -408,7 +408,7 @@ const getMyApplications = async (req, res, next) => {
 const getApplication = async (req, res, next) => {
     try {
         const application = await Application.findById(req.params.id)
-            .populate('applicant', 'name email phone')
+            .populate('applicant', 'name email phone identityVerification.status identityVerification.method identityVerification.verifiedAt')
             .populate('assignedDoctor', 'name specialization hospital')
             .populate('reviewedBy', 'name institution designation');
 
