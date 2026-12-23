@@ -44,6 +44,12 @@ const ApplicationForm = () => {
     const [savingDraft, setSavingDraft] = useState(false)
     const [error, setError] = useState('')
     const [declarationAccepted, setDeclarationAccepted] = useState(false)
+    // Identity fields locked by Aadhaar e-KYC (profile field names)
+    const [lockedFields, setLockedFields] = useState(() => authUser?.identityVerification?.lockedFields || [])
+    const isLocked = (field) => lockedFields.includes(field)
+    const lockProps = (field) => isLocked(field)
+        ? { readOnly: true, 'aria-readonly': true, title: 'Verified through Aadhaar e-KYC — change it from your profile' }
+        : {}
     const [form, setForm] = useState(() => ({
         applicantName: authUser?.name || '',
         dateOfBirth: formatDateForInput(authUser?.dateOfBirth),
@@ -109,6 +115,13 @@ const ApplicationForm = () => {
                 const fetchedAddress = draftData?.address || userProfile.address || authUser?.address || latestApp?.address || ''
                 const fetchedPhone = draftData?.phone || userProfile.phone || authUser?.phone || latestApp?.phone || ''
 
+                // Verified identity always comes from the profile (the server enforces this too)
+                const iv = userProfile.identityVerification
+                const locked = iv?.status === 'VERIFIED'
+                    ? (iv.verifiedFields?.length ? iv.verifiedFields : ['name', 'dateOfBirth', 'gender', 'address'])
+                    : []
+                setLockedFields(locked)
+
                 setForm((prev) => ({
                     ...prev,
                     applicantName: prev.applicantName || fetchedName,
@@ -119,6 +132,10 @@ const ApplicationForm = () => {
                     disabilityType: prev.disabilityType || draftData?.disabilityType || '',
                     disabilityDescription: prev.disabilityDescription || draftData?.disabilityDescription || '',
                     congenitalOrAcquired: prev.congenitalOrAcquired || draftData?.congenitalOrAcquired || '',
+                    ...(locked.includes('name') && { applicantName: userProfile.name || '' }),
+                    ...(locked.includes('dateOfBirth') && userProfile.dateOfBirth && { dateOfBirth: formatDateForInput(userProfile.dateOfBirth) }),
+                    ...(locked.includes('gender') && userProfile.gender && { gender: userProfile.gender }),
+                    ...(locked.includes('address') && userProfile.address && { address: userProfile.address }),
                 }))
 
                 if (!draftData && (fetchedName || fetchedPhone || fetchedAddress || fetchedDob)) {
@@ -262,7 +279,9 @@ const ApplicationForm = () => {
                                     <h3 style={{ marginBottom: '4px' }}>Personal Details</h3>
                                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '8px 12px', background: 'var(--color-green-50)', border: '1px solid var(--color-green-200)', borderRadius: '6px', fontSize: '12px', color: 'var(--color-green-800)', marginBottom: '4px' }}>
                                         <CheckCircle2 size={15} color="var(--color-green-700)" style={{ flexShrink: 0 }} />
-                                        <span>Personal details auto-fetched from your user profile. Verify or update if needed.</span>
+                                        <span>{lockedFields.length
+                                            ? 'Your name, date of birth, gender and address are verified through Aadhaar e-KYC and cannot be changed here.'
+                                            : 'Personal details auto-fetched from your user profile. Verify or update if needed.'}</span>
                                     </div>
                                     <p style={{ fontSize: '13px', color: 'var(--color-slate-400)', marginBottom: '8px' }}>
                                         Enter your details exactly as they appear on your Aadhaar card.
@@ -270,7 +289,7 @@ const ApplicationForm = () => {
                                     <div className="form-field">
                                         <label className="form-label" htmlFor="applicantName">Full name</label>
                                         <input id="applicantName" type="text" className="form-input" placeholder="Full legal name"
-                                            value={form.applicantName} onChange={set('applicantName')} required />
+                                            value={form.applicantName} onChange={set('applicantName')} required {...lockProps('name')} />
                                     </div>
                                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
                                         <div className="form-field">
@@ -281,6 +300,7 @@ const ApplicationForm = () => {
                                                 className="form-input"
                                                 value={form.dateOfBirth}
                                                 onChange={set('dateOfBirth')}
+                                                {...lockProps('dateOfBirth')}
                                                 max={getMaxDobStr()}
                                                 min={getMinDobStr()}
                                                 required
@@ -288,7 +308,8 @@ const ApplicationForm = () => {
                                         </div>
                                         <div className="form-field">
                                             <label className="form-label">Gender</label>
-                                            <select className="form-input form-select" value={form.gender} onChange={set('gender')}>
+                                            <select className="form-input form-select" value={form.gender} onChange={set('gender')}
+                                                disabled={isLocked('gender')} title={isLocked('gender') ? 'Verified through Aadhaar e-KYC' : undefined}>
                                                 <option value="">Select</option>
                                                 <option>Male</option><option>Female</option><option>Other</option>
                                             </select>
@@ -302,7 +323,7 @@ const ApplicationForm = () => {
                                     <div className="form-field">
                                         <label className="form-label" htmlFor="address">Residential address</label>
                                         <textarea id="address" className="form-input form-textarea" rows={3} placeholder="Full address"
-                                            value={form.address} onChange={set('address')} />
+                                            value={form.address} onChange={set('address')} {...lockProps('address')} />
                                     </div>
                                 </div>
                             )}

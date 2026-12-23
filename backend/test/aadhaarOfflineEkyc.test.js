@@ -47,11 +47,14 @@ const hashN = (value, n) => {
     return h;
 };
 
-const buildXml = ({ generatedAt = new Date(), name = 'Asha Kumari', dob = '15-08-1990' } = {}) =>
+// Minimal JPEG-shaped bytes (SOI marker … EOI marker) standing in for a UIDAI photograph
+const FAKE_JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(200, 7), Buffer.from([0xff, 0xd9])]);
+
+const buildXml = ({ generatedAt = new Date(), name = 'Asha Kumari', dob = '15-08-1990', pht = 'AAAA' } = {}) =>
     `<?xml version="1.0" encoding="UTF-8"?><OfflinePaperlessKyc referenceId="${LAST4}${istStamp(generatedAt)}">` +
     `<UidData><Poi dob="${dob}" e="" gender="F" m="${hashN(MOBILE + SHARE_CODE, 7)}" name="${name}"/>` +
     '<Poa careof="D/O: Ram Kumar" country="India" dist="Lucknow" house="12B" landmark="Near Park" loc="Gomti Nagar" pc="226010" po="Gomti Nagar" state="Uttar Pradesh" street="Sector 4" subdist="Lucknow" vtc="Lucknow"/>' +
-    '<Pht>AAAA</Pht></UidData></OfflinePaperlessKyc>';
+    `<Pht>${pht}</Pht></UidData></OfflinePaperlessKyc>`;
 
 const sign = (xml, { key, certPem }, algorithm = 'http://www.w3.org/2001/04/xmldsig-more#rsa-sha256', withKeyInfo = false) => {
     const sig = new SignedXml({
@@ -121,7 +124,7 @@ const test = async (name, fn) => {
         assert.strictEqual(r.mobileMatched, true);
         assert.ok(r.address.includes('Lucknow') && r.address.endsWith('226010'));
         assert.ok(!r.address.includes('D/O'), 'care-of must be excluded');
-        assert.ok(!('photo' in r) && !JSON.stringify(r).includes('AAAA'), 'photo must not be returned');
+        assert.strictEqual(r.photo, null, 'a <Pht> that is not a JPEG must not be returned');
     });
 
     await test('RSA-SHA1 signed file (older UIDAI samples) is accepted', async () => {
@@ -227,6 +230,28 @@ const test = async (name, fn) => {
         const zipBuffer = await makeZip(sign(buildXml(), uidai));
         await expectCode(s.verifyOfflineEkyc({ zipBuffer, shareCode: SHARE_CODE }), 'NOT_CONFIGURED');
         loadService(uidai.certPath);
+    });
+
+    await test('JPEG photograph is returned as bytes, only from the signed file', async () => {
+        const zipBuffer = await makeZip(sign(buildXml({ pht: FAKE_JPEG.toString('base64') }), uidai));
+        const r = await verifyOfflineEkyc({ zipBuffer, shareCode: SHARE_CODE });
+        assert.ok(Buffer.isBuffer(r.photo) && r.photo.equals(FAKE_JPEG));
+    });
+
+    await test('photo swapped after signing → INVALID_SIGNATURE', async () => {
+        const signed = sign(buildXml({ pht: FAKE_JPEG.toString('base64') }), uidai);
+        const other = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(200, 9), Buffer.from([0xff, 0xd9])]);
+        const zipBuffer = await makeZip(signed.replace(FAKE_JPEG.toString('base64'), other.toString('base64')));
+        await expectCode(verifyOfflineEkyc({ zipBuffer, shareCode: SHARE_CODE }), 'INVALID_SIGNATURE');
+    });
+
+    await test('oversized or non-base64 photo is ignored (identity still verified)', async () => {
+        const { extractPhoto } = svc._internal;
+        const { DOMParser } = require('@xmldom/xmldom');
+        const el = (txt) => new DOMParser().parseFromString(`<UidData><Pht>${txt}</Pht></UidData>`, 'text/xml').documentElement;
+        assert.strictEqual(extractPhoto(el('not*base64!')), null);
+        assert.strictEqual(extractPhoto(el(Buffer.alloc(300 * 1024, 0xff).toString('base64'))), null);
+        assert.ok(extractPhoto(el(FAKE_JPEG.toString('base64'))).equals(FAKE_JPEG));
     });
 
     await test('mobile hash formula: N = last Aadhaar digit, 0/1 → once', async () => {

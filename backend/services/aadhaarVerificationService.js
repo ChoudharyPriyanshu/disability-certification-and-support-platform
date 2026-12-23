@@ -16,9 +16,10 @@
  *
  * Privacy
  *  - Everything happens in memory: no temporary files are written, so nothing is left on disk.
- *  - The raw XML, Share Code, photograph and mobile/email hashes are never stored or logged.
+ *  - The raw XML, Share Code and mobile/email hashes are never returned, stored or logged.
  *  - Callers receive only name, DOB / year of birth, gender, address (without care-of),
- *    the reference ID (last 4 digits + timestamp) and an optional mobile-match flag.
+ *    the reference ID (last 4 digits + timestamp), an optional mobile-match flag, and the
+ *    photograph as validated JPEG bytes (the caller stores it encrypted, if at all).
  *
  * Not in scope: live UIDAI OTP / online e-KYC. That needs AUA/KUA licensing from UIDAI.
  */
@@ -40,6 +41,8 @@ const ALLOWED_SIGNATURE_ALGORITHMS = {
 
 const MAX_ZIP_BYTES = 2 * 1024 * 1024;
 const MAX_XML_BYTES = 5 * 1024 * 1024;
+// UIDAI photographs are small JPEGs (typically 5–30 KB)
+const MAX_PHOTO_BYTES = 200 * 1024;
 
 const getMaxAgeDays = () => {
     const n = parseFloat(process.env.AADHAAR_OFFLINE_XML_MAX_AGE_DAYS || '3');
@@ -286,6 +289,21 @@ const buildAddress = (poa) => {
 };
 
 /**
+ * The <Pht> element holds the resident's photograph as base64 JPEG. Returns the decoded
+ * bytes only if they really are a JPEG of a sensible size; otherwise null (the photo is
+ * optional — a file without a usable photo still verifies).
+ */
+const extractPhoto = (uidData) => {
+    const pht = uidData && childElements(uidData, 'Pht')[0];
+    const b64 = pht ? (pht.textContent || '').replace(/\s+/g, '') : '';
+    if (!b64 || b64.length > Math.ceil(MAX_PHOTO_BYTES / 3) * 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(b64)) return null;
+    const bytes = Buffer.from(b64, 'base64');
+    // JPEG: starts with FF D8 FF, ends with FF D9
+    if (bytes.length < 100 || bytes[0] !== 0xff || bytes[1] !== 0xd8 || bytes[2] !== 0xff) return null;
+    return bytes;
+};
+
+/**
  * UIDAI mobile/email hash: SHA-256 applied N times to (value + ShareCode), where N is the
  * last digit of the Aadhaar number (0 or 1 → once). Used only as an optional signal.
  */
@@ -362,7 +380,7 @@ const verifySignature = (xml, doc) => {
  * @param {Buffer}  args.zipBuffer   the uploaded ZIP (kept in memory only)
  * @param {string}  args.shareCode   4-character Share Code
  * @param {string} [args.mobile]     optional 10-digit mobile to compare with the XML's hash
- * @returns {Promise<object>} verified identity (no Aadhaar number, no photo)
+ * @returns {Promise<object>} verified identity (no Aadhaar number; photo as JPEG Buffer or null)
  * @throws  {AadhaarVerificationError}
  */
 const verifyOfflineEkyc = async ({ zipBuffer, shareCode, mobile }) => {
@@ -437,6 +455,7 @@ const verifyOfflineEkyc = async ({ zipBuffer, shareCode, mobile }) => {
         state: poa ? attr(poa, 'state') || null : null,
         pincode: poa ? attr(poa, 'pc') || null : null,
         mobileMatched,
+        photo: extractPhoto(uidData),
         signatureAlgorithm: algorithm,
         certificateFingerprint: cert.fingerprint,
     };
@@ -449,5 +468,5 @@ module.exports = {
     resetCertificateCache,
     AadhaarVerificationError,
     // exported for unit tests
-    _internal: { parseReferenceId, parseDob, buildAddress, hashWithShareCode },
+    _internal: { parseReferenceId, parseDob, buildAddress, hashWithShareCode, extractPhoto },
 };

@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { ShieldCheck, Upload, AlertCircle, RefreshCw, ExternalLink, CheckCircle2, FileArchive, Eye, EyeOff } from 'lucide-react'
 import { aadhaarService } from '../services/apiServices'
+import { validateAadhaar } from '../utils/validators'
+import { CONSISTENCY_NOTE } from '../utils/aadhaarText'
 
 /**
  * Aadhaar Paperless Offline e-KYC verification.
@@ -11,13 +13,19 @@ import { aadhaarService } from '../services/apiServices'
  *
  * Props
  *  - mode: 'register' | 'profile'
+ *  - reverify: profile mode, the account is already verified (wording only)
  *  - mobile: optional 10-digit mobile, compared with the hash in the file (informational)
  *  - onVerified(data): called with the API `data` on success
  *  - onReset(): called when the user discards a successful verification (register mode)
+ *
+ * In profile mode the applicant also types their 12-digit Aadhaar. The server checks it is
+ * the number linked to the account and that its last 4 digits match the file's reference
+ * ID. In register mode the same check happens on the Aadhaar field of the form.
  */
 
-// Keep in sync with CONSENT_TEXT_VERSION on the server when this text changes
-const CONSENT_TEXT = 'I voluntarily consent to SAKSHAM reading my Aadhaar Paperless Offline e-KYC file to verify my identity for disability certification. I understand that only my name, date of birth, gender, address and the last 4 digits of my Aadhaar will be used; that my photograph, Share Code, full Aadhaar number and the file itself will not be stored; and that I can register without Aadhaar e-KYC by entering my details manually.'
+// Keep in sync with CONSENT_TEXT_VERSION (ekyc-offline-consent-v2) on the server when this text changes
+const CONSENT_TEXT = 'I voluntarily consent to SAKSHAM reading my Aadhaar Paperless Offline e-KYC file to verify my identity for disability certification. I understand that my name, date of birth, gender, address, photograph and the last 4 digits of my Aadhaar will be used; that my photograph is stored encrypted and shown only to me and authorised officials; that my Share Code, full Aadhaar number and the file itself will not be stored; and that I can register without Aadhaar e-KYC by entering my details manually.'
+
 
 // What to tell the user for each failure, and whether a simple retry can help
 const FAILURE_HELP = {
@@ -28,7 +36,9 @@ const FAILURE_HELP = {
     CERTIFICATE_NOT_VALID: 'The file\'s signature is outside UIDAI\'s certificate validity. Download a fresh file.',
     XML_TOO_OLD: 'Offline e-KYC files are only accepted for a few days after download. Download a fresh file.',
     MISSING_DATA: 'The file is missing required details. Download a fresh file from UIDAI.',
-    AADHAAR_MISMATCH: 'Use the e-KYC file of the Aadhaar number linked to your account.',
+    AADHAAR_MISMATCH: 'Use the e-KYC file of the Aadhaar number linked to your account, and enter that same number.',
+    INVALID_AADHAAR: 'Enter your 12-digit Aadhaar number.',
+    AADHAAR_IN_USE: 'If you believe this is a mistake, contact the issuing authority.',
     CONSENT_REQUIRED: 'Tick the consent box to continue.',
     RATE_LIMITED: 'Too many attempts. Please wait 15 minutes before trying again.',
     NOT_CONFIGURED: 'Aadhaar verification is temporarily unavailable. You can continue by entering your details manually.',
@@ -37,7 +47,11 @@ const FAILURE_HELP = {
 // myAadhaar home → "Offline e-KYC" (deep links change; link the portal itself)
 const UIDAI_DOWNLOAD_URL = 'https://myaadhaar.uidai.gov.in/'
 
-const AadhaarOfflineKyc = ({ mode = 'register', mobile = '', onVerified, onReset }) => {
+const AadhaarOfflineKyc = ({ mode = 'register', reverify = false, mobile = '', onVerified, onReset }) => {
+    const needsAadhaar = mode === 'profile'
+    const [aadhaar, setAadhaar] = useState('')
+    const [aadhaarTouched, setAadhaarTouched] = useState(false)
+    const aadhaarError = needsAadhaar ? validateAadhaar(aadhaar) : ''
     const [available, setAvailable] = useState(null) // null = checking
     const [file, setFile] = useState(null)
     const [shareCode, setShareCode] = useState('')
@@ -60,7 +74,7 @@ const AadhaarOfflineKyc = ({ mode = 'register', mobile = '', onVerified, onReset
         if (state === 'success' || state === 'failure') statusRef.current?.focus()
     }, [state])
 
-    const canSubmit = file && /^[A-Za-z0-9]{4}$/.test(shareCode) && consent && state !== 'verifying'
+    const canSubmit = file && /^[A-Za-z0-9]{4}$/.test(shareCode) && consent && !aadhaarError && state !== 'verifying'
 
     const handleFile = (e) => {
         const f = e.target.files?.[0] || null
@@ -90,12 +104,14 @@ const AadhaarOfflineKyc = ({ mode = 'register', mobile = '', onVerified, onReset
         fd.append('shareCode', shareCode)
         fd.append('consent', 'true')
         if (/^[6-9]\d{9}$/.test(mobile)) fd.append('mobile', mobile)
+        if (needsAadhaar) fd.append('aadhaar', aadhaar)
         try {
             const res = await aadhaarService.verifyOffline(fd)
             setResult(res.data.data)
             setState('success')
             // The Share Code and file are no longer needed in the browser either
             setShareCode('')
+            setAadhaar('')
             setFile(null)
             if (fileInput.current) fileInput.current.value = ''
             onVerified?.(res.data.data)
@@ -143,15 +159,24 @@ const AadhaarOfflineKyc = ({ mode = 'register', mobile = '', onVerified, onReset
             <div ref={statusRef} tabIndex={-1} role="status" aria-live="polite"
                 style={{ border: '1.5px solid var(--color-green-300, #86efac)', background: 'var(--color-green-50)', borderRadius: 'var(--radius-md)', padding: '14px 16px' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 700, color: 'var(--color-green-800)', marginBottom: '8px' }}>
-                    <CheckCircle2 size={18} aria-hidden="true" /> Aadhaar verified (Offline e-KYC)
+                    <CheckCircle2 size={18} aria-hidden="true" /> UIDAI signature verified (Offline e-KYC)
                 </div>
-                <dl style={{ display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '4px 12px', fontSize: '13px', margin: 0 }}>
+                <div style={{ display: 'flex', gap: '14px', alignItems: 'flex-start' }}>
+                {p.photo && (
+                    <img src={p.photo} alt={`Aadhaar photograph of ${p.name}`}
+                        style={{ width: '72px', height: '90px', objectFit: 'cover', borderRadius: '6px', border: '1px solid var(--border-color)', flexShrink: 0, background: 'white' }} />
+                )}
+                <dl style={{ display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '4px 12px', fontSize: '13px', margin: 0, flex: 1 }}>
                     <dt style={{ color: 'var(--color-slate-500)' }}>Name</dt><dd style={{ margin: 0, fontWeight: 600 }}>{p.name}</dd>
                     <dt style={{ color: 'var(--color-slate-500)' }}>Date of birth</dt><dd style={{ margin: 0 }}>{p.dateOfBirth ? new Date(`${p.dateOfBirth}T00:00:00`).toLocaleDateString('en-IN') : p.yearOfBirth ? `Year ${p.yearOfBirth}` : '—'}</dd>
                     <dt style={{ color: 'var(--color-slate-500)' }}>Gender</dt><dd style={{ margin: 0 }}>{p.gender || '—'}</dd>
                     <dt style={{ color: 'var(--color-slate-500)' }}>Aadhaar</dt><dd style={{ margin: 0, fontFamily: 'var(--font-mono)' }}>XXXX-XXXX-{p.aadhaarLast4}</dd>
                     <dt style={{ color: 'var(--color-slate-500)' }}>Address</dt><dd style={{ margin: 0 }}>{p.address || '—'}</dd>
+                    {p.referenceId && (<>
+                        <dt style={{ color: 'var(--color-slate-500)' }}>Reference ID</dt><dd style={{ margin: 0, fontFamily: 'var(--font-mono)', fontSize: '12px', wordBreak: 'break-all' }}>{p.referenceId}</dd>
+                    </>)}
                 </dl>
+                </div>
                 {p.mobileMatched === false && (
                     <p style={{ fontSize: '12px', color: 'var(--color-amber-800, #92400e)', margin: '8px 0 0' }}>
                         Note: the phone number you entered is not the one registered with your Aadhaar. This does not stop registration.
@@ -160,8 +185,9 @@ const AadhaarOfflineKyc = ({ mode = 'register', mobile = '', onVerified, onReset
                 {mode === 'register' && (
                     <>
                         <p style={{ fontSize: '12px', color: 'var(--color-green-800)', margin: '8px 0 0' }}>
-                            These verified details will be used for your account and cannot be edited.
+                            These verified details will be used for your account and locked after registration.
                             {p.dateOfBirth ? '' : ' Your file has only the year of birth — enter the full date below.'}
+                            {' '}Next, enter your 12-digit Aadhaar number below — its last 4 digits must be {p.aadhaarLast4}.
                         </p>
                         <button type="button" className="btn btn-ghost btn-sm" onClick={reset} style={{ marginTop: '8px' }}>
                             Use a different file / enter details manually
@@ -178,7 +204,7 @@ const AadhaarOfflineKyc = ({ mode = 'register', mobile = '', onVerified, onReset
             <div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 700, fontSize: '14px', color: 'var(--color-slate-800)' }}>
                     <ShieldCheck size={17} color="var(--color-green-700)" aria-hidden="true" />
-                    Verify with Aadhaar Offline e-KYC {mode === 'register' && <span style={{ fontWeight: 500, color: 'var(--color-slate-400)', fontSize: '12px' }}>(optional, recommended)</span>}
+                    {reverify ? 'Re-verify with a fresh Aadhaar Offline e-KYC file' : 'Verify with Aadhaar Offline e-KYC'} {mode === 'register' && <span style={{ fontWeight: 500, color: 'var(--color-slate-400)', fontSize: '12px' }}>(optional, recommended)</span>}
                 </div>
                 <ol style={{ fontSize: '12.5px', color: 'var(--color-slate-600)', margin: '6px 0 0', paddingLeft: '18px', lineHeight: 1.6 }}>
                     <li>
@@ -224,6 +250,24 @@ const AadhaarOfflineKyc = ({ mode = 'register', mobile = '', onVerified, onReset
                 <span className="form-hint" id="ekyc-sharecode-hint">The 4-character code you set on the UIDAI site. It is not stored.</span>
             </div>
 
+            {needsAadhaar && (
+                <div className="form-field">
+                    <label className="form-label" htmlFor="ekyc-aadhaar">Your 12-digit Aadhaar number</label>
+                    <input id="ekyc-aadhaar" type="text" className={`form-input${aadhaarTouched && aadhaarError ? ' error' : ''}`}
+                        value={aadhaar} inputMode="numeric" maxLength={12} autoComplete="off"
+                        onChange={(e) => setAadhaar(e.target.value.replace(/\D/g, '').slice(0, 12))}
+                        onBlur={() => setAadhaarTouched(true)}
+                        disabled={state === 'verifying'}
+                        aria-invalid={Boolean(aadhaarTouched && aadhaarError)}
+                        aria-describedby="ekyc-aadhaar-hint"
+                        style={{ maxWidth: '240px', fontFamily: 'var(--font-mono)', letterSpacing: '0.08em' }} />
+                    {aadhaarTouched && aadhaarError && <p className="form-error" role="alert">{aadhaarError}</p>}
+                    <span className="form-hint" id="ekyc-aadhaar-hint">
+                        Must be the Aadhaar linked to your account. Checked against your account and the file, then discarded — never stored. {CONSISTENCY_NOTE}
+                    </span>
+                </div>
+            )}
+
             <label style={{ display: 'flex', gap: '10px', alignItems: 'flex-start', fontSize: '12.5px', color: 'var(--color-slate-600)', lineHeight: 1.5, cursor: 'pointer' }}>
                 <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)}
                     disabled={state === 'verifying'} style={{ marginTop: '3px' }} />
@@ -250,12 +294,12 @@ const AadhaarOfflineKyc = ({ mode = 'register', mobile = '', onVerified, onReset
                     ) : state === 'failure' ? (
                         <><RefreshCw size={13} aria-hidden="true" /> Try again</>
                     ) : (
-                        <><ShieldCheck size={13} aria-hidden="true" /> Verify Aadhaar</>
+                        <><ShieldCheck size={13} aria-hidden="true" /> {reverify ? 'Re-verify Aadhaar' : 'Verify Aadhaar'}</>
                     )}
                 </button>
                 {!canSubmit && state !== 'verifying' && (
                     <span style={{ fontSize: '12px', color: 'var(--color-slate-400)' }}>
-                        {!file ? 'Choose the ZIP file' : shareCode.length !== 4 ? 'Enter the 4-character Share Code' : !consent ? 'Tick the consent box' : ''}
+                        {!file ? 'Choose the ZIP file' : shareCode.length !== 4 ? 'Enter the 4-character Share Code' : aadhaarError ? 'Enter your 12-digit Aadhaar number' : !consent ? 'Tick the consent box' : ''}
                     </span>
                 )}
             </div>

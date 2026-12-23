@@ -1,4 +1,5 @@
 const crypto = require('crypto');
+const mongoose = require('mongoose');
 const User = require('../models/User');
 const Admin = require('../models/Admin');
 const Doctor = require('../models/Doctor');
@@ -16,6 +17,7 @@ const {
     releaseRegistrationVerification,
     linkVerificationToUser,
 } = require('./aadhaarController');
+const { verifiedFieldsFrom, lockedFields, sameValue } = require('../utils/identityFields');
 
 const generateTempPassword = () => {
     const chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%^&*';
@@ -119,8 +121,10 @@ const registerUser = async (req, res, next) => {
         const encryptedAadhaar = aadhaar && !ekyc ? encrypt(aadhaar.trim()) : undefined;
 
         let user;
+        const userId = new mongoose.Types.ObjectId();
         try {
             user = await User.create({
+                _id: userId,
                 name: cleanName,
                 email: cleanEmail,
                 password, // Hashed by pre-save hook — never log raw
@@ -137,6 +141,8 @@ const registerUser = async (req, res, next) => {
                         verifiedAt: ekyc.verification.createdAt,
                         verification: ekyc.verification._id,
                         referenceLast4: ekyc.identity.last4,
+                        verifiedFields: verifiedFieldsFrom(ekyc.identity),
+                        history: [{ action: 'VERIFIED', by: userId, byRole: 'PWD_USER', referenceLast4: ekyc.identity.last4 }],
                     },
                 }),
             });
@@ -160,7 +166,10 @@ const registerUser = async (req, res, next) => {
                 dateOfBirth: user.dateOfBirth,
                 gender: user.gender,
                 role: 'PWD_USER',
-                identityVerification: { status: user.identityVerification?.status || 'UNVERIFIED' },
+                identityVerification: {
+                    status: user.identityVerification?.status || 'UNVERIFIED',
+                    lockedFields: lockedFields(user),
+                },
                 token,
             },
         });
@@ -399,6 +408,12 @@ const loginUser = async (req, res, next) => {
                 dateOfBirth: user.dateOfBirth,
                 gender: user.gender,
                 mustChangePassword: !!user.mustChangePassword,
+                ...(userRole === 'PWD_USER' && {
+                    identityVerification: {
+                        status: user.identityVerification?.status || 'UNVERIFIED',
+                        lockedFields: lockedFields(user),
+                    },
+                }),
                 ...(userRole === 'ADMIN' && {
                     institution: user.institution,
                     designation: user.designation,
@@ -482,23 +497,27 @@ const updateProfile = async (req, res, next) => {
                 Model = User;
         }
 
-        // Identity fields verified through Aadhaar e-KYC cannot be edited by hand
-        if (req.user.role === 'PWD_USER' && req.user.identityVerification?.status === 'VERIFIED') {
-            const sameDay = (a, b) => Boolean(a && b) && new Date(a).toISOString().slice(0, 10) === new Date(b).toISOString().slice(0, 10);
-            const changed = [
-                updateData.name !== undefined && updateData.name !== req.user.name && 'name',
-                updateData.gender !== undefined && updateData.gender !== req.user.gender && 'gender',
-                updateData.dateOfBirth !== undefined && !sameDay(updateData.dateOfBirth, req.user.dateOfBirth) && 'dateOfBirth',
-            ].find(Boolean);
+        // Identity fields verified through Aadhaar e-KYC cannot be edited by hand: they change
+        // only by re-verifying or through an audited admin correction (see aadhaarController)
+        if (req.user.role === 'PWD_USER') {
+            const changed = lockedFields(req.user).find((field) =>
+                updateData[field] !== undefined && !sameValue(field, updateData[field], req.user[field]));
             if (changed) {
-                return fail(changed, 'This detail was verified through Aadhaar e-KYC and cannot be changed here.');
+                return res.status(403).json({
+                    success: false,
+                    code: 'IDENTITY_LOCKED',
+                    message: 'This detail was verified through Aadhaar e-KYC and cannot be changed here. Re-verify with a fresh UIDAI file, or request a correction.',
+                    errors: [{ field: changed, message: 'Verified through Aadhaar e-KYC' }],
+                });
             }
+            // Unchanged locked values are simply not written
+            lockedFields(req.user).forEach((field) => { delete updateData[field]; });
         }
 
         const updatedUser = await Model.findByIdAndUpdate(
             req.user._id,
             updateData,
-            { new: true, runValidators: true }
+            { returnDocument: 'after', runValidators: true }
         );
 
         res.json({

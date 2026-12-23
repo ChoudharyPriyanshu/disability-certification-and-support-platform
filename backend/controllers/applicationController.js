@@ -2,6 +2,7 @@ const Application = require('../models/Application');
 const Certificate = require('../models/Certificate');
 const Doctor = require('../models/Doctor');
 const { DEFAULT_SLOT_MS, getAssessmentWindow, clearAssessmentSchedule } = require('../utils/assessmentWindow');
+const { applyVerifiedIdentity } = require('../utils/identityFields');
 
 const MAX_SLOT_MS = 8 * 60 * 60 * 1000;
 
@@ -144,6 +145,9 @@ const submitApplication = async (req, res, next) => {
         application._statusChangedByRole = 'PWD_USER';
         application._statusRemarks = 'Application submitted';
 
+        // Aadhaar-verified identity cannot be overridden through the request body
+        applyVerifiedIdentity(application, req.user);
+
         // Handle document uploads if files were attached
         if (req.files && req.files.length > 0) {
             const newDocs = req.files.map((file) => ({
@@ -228,6 +232,8 @@ const saveDraft = async (req, res, next) => {
                 status: 'DRAFT',
             });
         }
+
+        applyVerifiedIdentity(application, req.user);
 
         if (req.files && req.files.length > 0) {
             const newDocs = req.files.map((file) => ({
@@ -334,6 +340,7 @@ const submitDraft = async (req, res, next) => {
         if (gender) application.gender = gender;
         if (address) application.address = address;
         if (phone) application.phone = phone;
+        applyVerifiedIdentity(application, req.user);
 
         if (!application.disabilityType || !application.disabilityDescription) {
             return res.status(400).json({

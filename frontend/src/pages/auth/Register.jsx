@@ -1,10 +1,11 @@
-import { useState, useRef, useCallback } from 'react'
+import { useState, useRef, useCallback, useEffect } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useAuth } from '../../context/AuthContext'
 import { authService } from '../../services/apiServices'
 import AuthLayout from '../../layouts/AuthLayout'
 import AadhaarOfflineKyc from '../../components/AadhaarOfflineKyc'
-import { AlertCircle, Eye, EyeOff, CheckCircle2 } from 'lucide-react'
+import { AlertCircle, Eye, EyeOff, CheckCircle2, ShieldCheck } from 'lucide-react'
+import { CONSISTENCY_NOTE } from '../../utils/aadhaarText'
 import toast from 'react-hot-toast'
 import {
     validateName, validateEmail, validatePassword, validateConfirmPassword,
@@ -34,6 +35,18 @@ const Register = () => {
     const lockDob = Boolean(verified?.dateOfBirth)
     const lockGender = Boolean(verified?.gender)
     const lockAddress = Boolean(verified?.address && verified.address.length >= 10)
+    // e-KYC path: Review step before the account is created
+    const [reviewing, setReviewing] = useState(false)
+    const reviewRef = useRef(null)
+    useEffect(() => {
+        if (reviewing) {
+            reviewRef.current?.focus()
+            reviewRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        }
+    }, [reviewing])
+    const last4Status = verified && form.aadhaar.length === 12 && !validateAadhaar(form.aadhaar)
+        ? (form.aadhaar.slice(-4) === verified.aadhaarLast4 ? 'match' : 'mismatch')
+        : null
 
     const handleEkycVerified = (data) => {
         const p = data.prefill || {}
@@ -55,6 +68,7 @@ const Register = () => {
     const setField = (key) => (e) => {
         const raw = e.target.value
         setForm((f) => ({ ...f, [key]: raw }))
+        setReviewing(false)
 
         // Live re-validation after first blur
         if (touched[key]) {
@@ -110,6 +124,7 @@ const Register = () => {
     const handleAadhaarInput = (e) => {
         const digits = e.target.value.replace(/\D/g, '').slice(0, 12)
         setForm((f) => ({ ...f, aadhaar: digits }))
+        setReviewing(false)
         if (touched.aadhaar) {
             const err = validateAadhaar(digits)
             setFieldErrors((prev) => ({ ...prev, aadhaar: err }))
@@ -166,6 +181,12 @@ const Register = () => {
             return
         }
 
+        // Verified path: show the Review step once before creating the account
+        if (ekyc && !reviewing) {
+            setReviewing(true)
+            return
+        }
+
         // Prevent duplicate submissions
         if (isSubmitting.current) return
         isSubmitting.current = true
@@ -194,6 +215,7 @@ const Register = () => {
                 setEkyc(null)
                 setEkycKey((k) => k + 1)
             }
+            setReviewing(false)
             // Handle structured field errors from backend
             if (resData?.errors && Array.isArray(resData.errors)) {
                 const backendErrors = {}
@@ -435,8 +457,37 @@ const Register = () => {
                         mode="register"
                         mobile={form.phone}
                         onVerified={handleEkycVerified}
-                        onReset={() => setEkyc(null)}
+                        onReset={() => { setEkyc(null); setReviewing(false) }}
                     />
+
+                    {reviewing && verified && (
+                        <div className="card-inset" role="region" aria-labelledby="review-heading" tabIndex={-1}
+                            ref={reviewRef}
+                            style={{ padding: '16px', border: '1.5px solid var(--color-green-300, #86efac)' }}>
+                            <h3 id="review-heading" style={{ fontSize: '15px', margin: '0 0 10px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                <ShieldCheck size={16} color="var(--color-green-700)" aria-hidden="true" /> Review your details
+                            </h3>
+                            <div style={{ display: 'flex', gap: '14px', alignItems: 'flex-start' }}>
+                                {verified.photo && (
+                                    <img src={verified.photo} alt="Your Aadhaar photograph"
+                                        style={{ width: '72px', height: '90px', objectFit: 'cover', borderRadius: '6px', border: '1px solid var(--border-color)', flexShrink: 0 }} />
+                                )}
+                                <dl style={{ display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '4px 12px', fontSize: '13px', margin: 0, flex: 1 }}>
+                                    <dt style={{ color: 'var(--color-slate-500)' }}>Name</dt><dd style={{ margin: 0, fontWeight: 600 }}>{form.name}</dd>
+                                    <dt style={{ color: 'var(--color-slate-500)' }}>Email</dt><dd style={{ margin: 0 }}>{form.email}</dd>
+                                    <dt style={{ color: 'var(--color-slate-500)' }}>Phone</dt><dd style={{ margin: 0 }}>{form.phone}</dd>
+                                    <dt style={{ color: 'var(--color-slate-500)' }}>Aadhaar</dt><dd style={{ margin: 0, fontFamily: 'var(--font-mono)' }}>{maskAadhaar(form.aadhaar)} <span style={{ color: 'var(--color-green-700)', fontFamily: 'inherit' }}>· last 4 match</span></dd>
+                                    <dt style={{ color: 'var(--color-slate-500)' }}>Date of birth</dt><dd style={{ margin: 0 }}>{form.dateOfBirth ? new Date(`${form.dateOfBirth}T00:00:00`).toLocaleDateString('en-IN') : '—'}</dd>
+                                    <dt style={{ color: 'var(--color-slate-500)' }}>Gender</dt><dd style={{ margin: 0 }}>{form.gender}</dd>
+                                    <dt style={{ color: 'var(--color-slate-500)' }}>Address</dt><dd style={{ margin: 0 }}>{form.address}</dd>
+                                </dl>
+                            </div>
+                            <p style={{ fontSize: '12px', color: 'var(--color-slate-600)', margin: '10px 0 0' }}>
+                                After you create your account, your name, date of birth, gender, address and Aadhaar reference are locked.
+                                To change them later, re-verify with a fresh UIDAI file or ask for a correction.
+                            </p>
+                        </div>
+                    )}
 
                     {/* Aadhaar */}
                     <div className="form-field">
@@ -462,9 +513,19 @@ const Register = () => {
                                 {maskAadhaar(form.aadhaar)}
                             </span>
                         )}
+                        {last4Status === 'match' && (
+                            <span className="form-hint" style={{ color: 'var(--color-green-700)', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '4px' }}>
+                                <CheckCircle2 size={13} aria-hidden="true" /> Last 4 digits match your UIDAI file
+                            </span>
+                        )}
+                        {last4Status === 'mismatch' && (
+                            <span className="form-hint" role="alert" style={{ color: 'var(--color-red-600, #dc2626)', fontWeight: 600 }}>
+                                Last 4 digits do not match your UIDAI file (expected …{verified.aadhaarLast4})
+                            </span>
+                        )}
                         <span className="form-hint" id="aadhaar-hint">
                             {verified
-                                ? `Must end in ${verified.aadhaarLast4}. With e-KYC your Aadhaar number is not stored — only a one-way fingerprint that prevents duplicate accounts.`
+                                ? `Must end in ${verified.aadhaarLast4}. ${CONSISTENCY_NOTE} With e-KYC your Aadhaar number is not stored — only a one-way fingerprint that prevents duplicate accounts.`
                                 : 'Encrypted with AES-256 before storage. Never stored in plain text.'}
                         </span>
                         <FieldError field="aadhaar" />
@@ -547,20 +608,20 @@ const Register = () => {
                             type="button"
                             className="btn btn-secondary"
                             style={{ flex: 1 }}
-                            onClick={() => { setStep(1); setError('') }}
+                            onClick={() => { if (reviewing) { setReviewing(false) } else { setStep(1) } setError('') }}
                             disabled={loading}
-                            aria-label="Go back to step 1"
+                            aria-label={reviewing ? 'Edit details' : 'Go back to step 1'}
                         >
-                            Back
+                            {reviewing ? 'Edit' : 'Back'}
                         </button>
                         <button
                             type="submit"
                             className="btn btn-primary"
                             style={{ flex: 2, justifyContent: 'center' }}
                             disabled={loading}
-                            aria-label="Create account"
+                            aria-label={reviewing ? 'Confirm and create account' : ekyc ? 'Review details' : 'Create account'}
                         >
-                            {loading ? <span className="spinner spinner-sm" aria-label="Creating account…" /> : 'Create account'}
+                            {loading ? <span className="spinner spinner-sm" aria-label="Creating account…" /> : reviewing ? 'Confirm & create account' : ekyc ? 'Review details' : 'Create account'}
                         </button>
                     </div>
                 </form>

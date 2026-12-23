@@ -101,9 +101,19 @@ export const healthService = {
 // Aadhaar Paperless Offline e-KYC
 export const aadhaarService = {
     availability: () => api.get('/aadhaar/offline-ekyc/availability'),
-    // formData: ekycZip (File), shareCode, consent ('true'), mobile (optional)
+    // formData: ekycZip (File), shareCode, consent ('true'), mobile (optional),
+    // aadhaar (12 digits — required when signed in, for re-verification)
     verifyOffline: (formData) => api.post('/aadhaar/offline-ekyc/verify', formData, {
         headers: { 'Content-Type': 'multipart/form-data' },
     }),
     status: () => api.get('/aadhaar/status'),
+    // Photos need the auth header, so they are fetched as blobs (not <img src="/api/...">)
+    photo: () => api.get('/aadhaar/photo', { responseType: 'blob' }),
+    requestCorrection: (message) => api.post('/aadhaar/correction-request', { message }),
+    // Admin
+    getUserIdentity: (userId) => api.get(`/aadhaar/users/${userId}`),
+    getUserPhoto: (userId) => api.get(`/aadhaar/users/${userId}/photo`, { responseType: 'blob' }),
+    correctIdentity: (userId, changes, reason) => api.put(`/aadhaar/users/${userId}/identity`, { changes, reason }),
+    rejectCorrection: (userId, reason) => api.post(`/aadhaar/users/${userId}/correction-request/reject`, { reason }),
+    revoke: (userId, reason) => api.post(`/aadhaar/users/${userId}/revoke`, { reason }),
 }

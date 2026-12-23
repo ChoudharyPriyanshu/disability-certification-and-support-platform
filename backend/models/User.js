@@ -54,6 +54,34 @@ const userSchema = new mongoose.Schema(
             verifiedAt: { type: Date, default: null },
             verification: { type: mongoose.Schema.Types.ObjectId, ref: 'AadhaarVerification', default: null },
             referenceLast4: { type: String, default: null },
+            // Profile fields that came from the verified file and are locked against edits
+            verifiedFields: { type: [String], default: [] },
+            // True once an admin has corrected a verified field (shown next to the badge)
+            adminCorrected: { type: Boolean, default: false },
+            // Applicant's request for an admin to correct a locked detail
+            correctionRequest: {
+                status: { type: String, enum: ['PENDING', 'RESOLVED', 'REJECTED', null], default: null },
+                message: { type: String, maxlength: 500, default: null },
+                requestedAt: { type: Date, default: null },
+                resolvedAt: { type: Date, default: null },
+                resolvedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'Admin', default: null },
+                resolutionNote: { type: String, maxlength: 500, default: null },
+            },
+            // Audit trail of verification, re-verification, corrections and revocation
+            history: [{
+                _id: false,
+                action: {
+                    type: String,
+                    enum: ['VERIFIED', 'REVERIFIED', 'ADMIN_CORRECTION', 'REVOKED', 'CORRECTION_REQUESTED', 'CORRECTION_REJECTED'],
+                    required: true,
+                },
+                at: { type: Date, default: Date.now },
+                by: { type: mongoose.Schema.Types.ObjectId, default: null },
+                byRole: { type: String, enum: ['PWD_USER', 'ADMIN', 'SYSTEM'], default: 'PWD_USER' },
+                reason: { type: String, maxlength: 500, default: null },
+                changes: [{ _id: false, field: String, from: String, to: String }],
+                referenceLast4: { type: String, default: null },
+            }],
         },
         // S-9: per-account lockout after repeated failed logins
         failedLoginAttempts: {

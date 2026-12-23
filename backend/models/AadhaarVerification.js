@@ -4,9 +4,10 @@ const mongoose = require('mongoose');
  * Record of an Aadhaar Paperless Offline e-KYC verification attempt.
  *
  * Data minimisation: this collection NEVER holds the Aadhaar number, the Share Code,
- * the raw XML, the photograph, or the mobile/email hashes from the XML. It keeps only
- * what is needed to prove that identity was verified, by which method, when, with what
- * consent, and against which UIDAI certificate.
+ * the raw XML, or the mobile/email hashes from the XML. It keeps only what is needed to
+ * prove that identity was verified, by which method, when, with what consent, and against
+ * which UIDAI certificate — plus the resident's photograph, encrypted, for the record the
+ * account currently uses (older records have it removed when the user re-verifies).
  */
 const aadhaarVerificationSchema = new mongoose.Schema(
     {
@@ -60,6 +61,9 @@ const aadhaarVerificationSchema = new mongoose.Schema(
             type: Boolean,
             default: null,
         },
+        // Photograph from the signed XML: AES-256-GCM encrypted base64 JPEG (utils/encryption).
+        // Never returned by default; served only through the authenticated photo endpoints.
+        photo: { type: String, default: null, select: false },
         signatureAlgorithm: { type: String, default: null },
         // SHA-256 fingerprint of the trusted UIDAI certificate that verified the signature
         certificateFingerprint: { type: String, default: null },

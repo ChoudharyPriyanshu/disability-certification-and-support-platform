@@ -3,6 +3,7 @@ import { useParams, useNavigate, Link } from 'react-router-dom'
 import { applicationService, certificateService } from '../../services/apiServices'
 import api from '../../utils/api'
 import DashboardLayout from '../../layouts/DashboardLayout'
+import ApplicantIdentityPanel from '../../components/ApplicantIdentityPanel'
 import { CheckCircle, XCircle, Stethoscope, Calendar, User, AlertCircle, Award, ShieldAlert, RefreshCw, FileQuestion, History, Clock, Sun, Sunset, Check, FileText, Eye, Download } from 'lucide-react'
 import { motion } from 'framer-motion'
 import toast from 'react-hot-toast'
@@ -293,6 +294,9 @@ const AdminApplicationDetail = () => {
                             ))}
                         </div>
                     </div>
+
+                    {/* Aadhaar e-KYC identity: photo, audit trail, correction / revocation */}
+                    {app.applicant?._id && <ApplicantIdentityPanel userId={app.applicant._id} onChanged={refresh} />}
 
                     {/* Description */}
                     <div className="card">
